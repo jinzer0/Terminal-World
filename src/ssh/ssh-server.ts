@@ -18,6 +18,8 @@ export interface SshPtyStdout extends Writable {
   isTTY: boolean;
   columns: number;
   rows: number;
+  getColorDepth?: () => number;
+  hasColors?: (count?: number) => boolean;
 }
 
 export interface SshSessionRenderContext {
@@ -117,10 +119,31 @@ export class SessionErrorBoundary extends Component<SessionErrorBoundaryProps, S
 }
 
 function createPtyStdout(channel: ServerChannel, initialCols: number, initialRows: number): SshPtyStdout {
+  // Raw SSH channels have no kernel PTY ONLCR line discipline.
+  // Convert bare LF (\n) to CRLF (\r\n) across chunk boundaries so lines start at column 0.
+  let prevEndedWithCr = false;
+
   const stream = new Writable({
-    write(chunk, _encoding, callback) {
+    write(chunk, encoding, callback) {
       if (channel.writable) {
-        channel.write(chunk);
+        const text = Buffer.isBuffer(chunk)
+          ? chunk.toString('utf8')
+          : typeof chunk === 'string'
+            ? chunk
+            : Buffer.from(chunk, encoding).toString('utf8');
+
+        let normalized = '';
+        for (let i = 0; i < text.length; i += 1) {
+          const ch = text[i]!;
+          if (ch === '\n' && !prevEndedWithCr) {
+            normalized += '\r\n';
+            prevEndedWithCr = false;
+          } else {
+            normalized += ch;
+            prevEndedWithCr = ch === '\r';
+          }
+        }
+        channel.write(normalized);
       }
       callback();
     },
@@ -128,6 +151,8 @@ function createPtyStdout(channel: ServerChannel, initialCols: number, initialRow
   stream.isTTY = true;
   stream.columns = initialCols;
   stream.rows = initialRows;
+  stream.getColorDepth = () => 24;
+  stream.hasColors = () => true;
   return stream;
 }
 
@@ -317,6 +342,7 @@ export async function startSshServer(options: SshServerOptions): Promise<Running
             stdout: stdout as unknown as NodeJS.WriteStream,
             stderr: stderr as unknown as NodeJS.WriteStream,
             interactive: true,
+            alternateScreen: true,
             exitOnCtrlC: false,
             patchConsole: false,
           });

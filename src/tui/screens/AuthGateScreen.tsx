@@ -14,6 +14,10 @@ export interface AccountRecoveryInput {
   newPassword: string;
 }
 
+export interface AccountRecoveryResult {
+  recoveryCode?: string;
+}
+
 export interface AuthGateScreenProps {
   authService: AuthService;
   width: number;
@@ -21,7 +25,7 @@ export interface AuthGateScreenProps {
   theme?: ThemePalette;
   onAuthenticated: (member: MemberRecord) => void;
   onGuestEnter: () => void;
-  onRecover?: (input: AccountRecoveryInput) => void;
+  onRecover?: (input: AccountRecoveryInput) => AccountRecoveryResult | void;
   onExit?: () => void;
 }
 
@@ -41,6 +45,7 @@ function SingleLineField({
   focused,
   placeholder,
   width = 36,
+  compact = false,
   theme,
   onSubmit,
 }: {
@@ -50,6 +55,7 @@ function SingleLineField({
   focused: boolean;
   placeholder: string;
   width?: number;
+  compact?: boolean;
   theme: ThemePalette;
   onSubmit?: () => void;
 }) {
@@ -85,6 +91,20 @@ function SingleLineField({
     },
     { isActive: focused },
   );
+
+  if (compact) {
+    return (
+      <Box>
+        <Text color={focused ? theme.accent : theme.muted} bold={focused}>
+          {focused ? '› ' : '  '}
+          {label}:{' '}
+        </Text>
+        <Text color={value ? theme.text : theme.muted} backgroundColor={focused ? theme.selected : undefined}>
+          {` ${value || placeholder}${focused ? '_' : ''} `}
+        </Text>
+      </Box>
+    );
+  }
 
   return (
     <Box flexDirection="column">
@@ -123,6 +143,8 @@ export function AuthGateScreen({
   const [recoveryCode, setRecoveryCode] = useState('');
   const [error, setError] = useState('');
   const [signupReceipt, setSignupReceipt] = useState<SignupResult | null>(null);
+  const [recoveryReceipt, setRecoveryReceipt] = useState<{ loginId: string; recoveryCode?: string } | null>(null);
+  const isCompact = height < 28;
 
   const fieldsForMode = (): string[] => {
     switch (mode) {
@@ -172,7 +194,10 @@ export function AuthGateScreen({
           setError('계정 복구 서비스가 아직 연결되지 않았어요.');
           return;
         }
-        onRecover({ loginId, recoveryCode, newPassword: password });
+        const res = onRecover({ loginId, recoveryCode, newPassword: password });
+        setRecoveryReceipt({ loginId, recoveryCode: res?.recoveryCode });
+        setPassword('');
+        setRecoveryCode('');
       }
     } catch (err) {
       setError(toServiceError(err).message);
@@ -184,6 +209,15 @@ export function AuthGateScreen({
       if (signupReceipt) {
         if (key.return || input === ' ') {
           onAuthenticated(signupReceipt.member);
+        }
+        return;
+      }
+
+      if (recoveryReceipt) {
+        if (key.return || input === ' ') {
+          setRecoveryReceipt(null);
+          setMode('login');
+          setFocusIdx(1);
         }
         return;
       }
@@ -271,6 +305,52 @@ export function AuthGateScreen({
           <Box marginTop={1}>
             <Text inverse color={theme.success}>
               {' [복구 코드를 안전하게 보관했습니다 · Enter로 월드 입장] '}
+            </Text>
+          </Box>
+        </Box>
+      </Box>
+    );
+  }
+
+  if (recoveryReceipt) {
+    return (
+      <Box
+        flexDirection="column"
+        width={width}
+        height={height}
+        backgroundColor={theme.background}
+        padding={2}
+      >
+        <Box
+          flexDirection="column"
+          borderStyle="double"
+          borderColor={theme.success}
+          paddingX={2}
+          paddingY={1}
+        >
+          <Text bold color={theme.success}>
+            계정 복구 완료 · {recoveryReceipt.loginId}
+          </Text>
+          <Text color={theme.text}>
+            비밀번호가 변경되었고 기존 세션과 연동 자격이 모두 해제되었습니다.
+          </Text>
+          {recoveryReceipt.recoveryCode ? (
+            <>
+              <Box marginTop={1}>
+                <Text color={theme.warning} bold>
+                  새 1회성 32자리 계정 복구 코드 (이번 한 번만 표시됩니다):
+                </Text>
+              </Box>
+              <Box marginTop={1} marginBottom={1} borderStyle="single" borderColor={theme.accent} paddingX={2}>
+                <Text bold color={theme.accent}>
+                  {recoveryReceipt.recoveryCode}
+                </Text>
+              </Box>
+            </>
+          ) : null}
+          <Box marginTop={1}>
+            <Text inverse color={theme.success}>
+              {' [확인 · Enter로 로그인 화면 이동] '}
             </Text>
           </Box>
         </Box>
@@ -372,6 +452,7 @@ export function AuthGateScreen({
               onChange={setLoginId}
               focused={activeField === 'loginId'}
               placeholder="login_id"
+              compact={isCompact}
               theme={theme}
               onSubmit={() => setFocusIdx(2)}
             />
@@ -381,12 +462,13 @@ export function AuthGateScreen({
               onChange={setNickname}
               focused={activeField === 'nickname'}
               placeholder="닉네임"
+              compact={isCompact}
               theme={theme}
               onSubmit={() => setFocusIdx(3)}
             />
             <Box flexDirection="column">
               <Text color={activeField === 'password' ? theme.accent : theme.muted}>
-                비밀번호 (ASCII 10~24자, 영문 대/소문자·숫자·특수문자 중 3종 이상)
+                비밀번호 (ASCII 10~24자, 대/소문자·숫자·특수 3종+)
               </Text>
               <SecretInput
                 value={password}
@@ -408,7 +490,7 @@ export function AuthGateScreen({
                 onSubmit={handleSubmit}
               />
             </Box>
-            <Box marginTop={1}>
+            <Box marginTop={isCompact ? 0 : 1}>
               <Text inverse={activeField === 'submit'} color={theme.accent}>
                 {' [회원가입 및 자동 로그인 (Enter)] '}
               </Text>

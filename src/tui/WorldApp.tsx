@@ -21,6 +21,7 @@ import { AdminPanelScreen } from './screens/AdminPanelScreen.js';
 import {
   AuthGateScreen,
   type AccountRecoveryInput,
+  type AccountRecoveryResult,
 } from './screens/AuthGateScreen.js';
 import { CafeScreen } from './screens/CafeScreen.js';
 import { FocusScreen } from './screens/FocusScreen.js';
@@ -95,7 +96,7 @@ export interface WorldAppProps {
   renderScreen?: (context: WorldScreenContext) => ReactNode;
   onAuthenticated?: (member: MemberRecord) => void;
   onGuestEnter?: () => void;
-  onRecover?: (input: AccountRecoveryInput) => void;
+  onRecover?: (input: AccountRecoveryInput) => AccountRecoveryResult | void;
   onEnterSpace?: (spaceId: string) => void;
   onMoveAvatar?: (x: number, y: number) => void;
   onSessionOpened?: (sessionId: string | null) => void;
@@ -137,13 +138,35 @@ export function WorldApp({
   onExit,
 }: WorldAppProps) {
   const { columns, rows } = useWindowSize();
-  const palette = getThemePalette(theme);
 
   const [viewer, setViewer] = useState<SpaceViewer | null>(initialViewer);
   const [screen, setScreen] = useState<ActiveWorldScreen>({ kind: 'world' });
   const [presenceTick, setPresenceTick] = useState(0);
   const [managedSessionId, setManagedSessionId] = useState<string | null>(null);
   const effectiveSessionId = sessionId ?? managedSessionId;
+
+  const activeTheme: ServiceTheme = useMemo(() => {
+    if (viewer && !viewer.isGuest && viewer.memberId) {
+      try {
+        return profileService.getPersonalSpace(viewer.memberId).colorTheme;
+      } catch {
+        // Fallback to prop theme
+      }
+    }
+    return theme;
+  }, [profileService, theme, viewer, screen]);
+
+  const palette = getThemePalette(activeTheme);
+
+  // Global Ctrl+C exit handler so users can always disconnect cleanly from any sub-screen
+  useInput(
+    (input, key) => {
+      if (key.ctrl && input === 'c') {
+        onExit?.();
+      }
+    },
+    { isActive: true },
+  );
 
   // Open, heartbeat, and cleanly close a persistent SSH user_session when presenceService is wired
   useEffect(() => {
@@ -531,11 +554,12 @@ export function WorldApp({
           onRecover ??
           (accountLifecycleService
             ? input => {
-                accountLifecycleService.recoverAccount({
+                const res = accountLifecycleService.recoverAccount({
                   loginId: input.loginId,
                   recoveryCode: input.recoveryCode,
                   newPassword: input.newPassword,
                 });
+                return { recoveryCode: res.recoveryCode };
               }
             : undefined)
         }
@@ -580,108 +604,120 @@ export function WorldApp({
 
     if (screen.kind === 'space' && screen.spaceId === 'space:lobby' && noticeService) {
       return (
-        <LobbyScreen
-          noticeService={noticeService}
-          currentMember={currentMemberRecord}
-          presence={
-            liveOverview
-              ? {
-                  onlineMembers: liveOverview.onlineMembers.map(m => ({
-                    memberId: m.memberId,
-                    nickname: m.nickname,
-                  })),
-                  awayMembers: liveOverview.awayMembers.map(m => ({
-                    memberId: m.memberId,
-                    nickname: m.nickname,
-                  })),
-                  guestCount: liveOverview.guestCount,
-                }
-              : undefined
-          }
-          theme={theme}
-          onBack={handleBackToWorld}
-        />
+        <Box flexDirection="column" width={columns} height={rows} backgroundColor={palette.background}>
+          <LobbyScreen
+            noticeService={noticeService}
+            currentMember={currentMemberRecord}
+            presence={
+              liveOverview
+                ? {
+                    onlineMembers: liveOverview.onlineMembers.map(m => ({
+                      memberId: m.memberId,
+                      nickname: m.nickname,
+                    })),
+                    awayMembers: liveOverview.awayMembers.map(m => ({
+                      memberId: m.memberId,
+                      nickname: m.nickname,
+                    })),
+                    guestCount: liveOverview.guestCount,
+                  }
+                : undefined
+            }
+            theme={activeTheme}
+            onBack={handleBackToWorld}
+          />
+        </Box>
       );
     }
 
     if (screen.kind === 'space' && screen.spaceId === 'space:cafe' && boardService) {
       return (
-        <CafeScreen
-          boardService={boardService}
-          currentMember={currentMemberRecord}
-          theme={theme}
-          onBack={handleBackToWorld}
-          onOpenRecruitment={
-            recruitmentService
-              ? () => enterTarget({ kind: 'space', spaceId: 'space:recruitment' })
-              : undefined
-          }
-        />
+        <Box flexDirection="column" width={columns} height={rows} backgroundColor={palette.background}>
+          <CafeScreen
+            boardService={boardService}
+            currentMember={currentMemberRecord}
+            theme={activeTheme}
+            onBack={handleBackToWorld}
+            onOpenRecruitment={
+              recruitmentService
+                ? () => enterTarget({ kind: 'space', spaceId: 'space:recruitment' })
+                : undefined
+            }
+          />
+        </Box>
       );
     }
 
     if (screen.kind === 'space' && screen.spaceId === 'space:recruitment' && recruitmentService) {
       return (
-        <RecruitmentScreen
-          recruitmentService={recruitmentService}
-          currentMember={currentMemberRecord}
-          theme={theme}
-          onBack={handleBackToWorld}
-        />
+        <Box flexDirection="column" width={columns} height={rows} backgroundColor={palette.background}>
+          <RecruitmentScreen
+            recruitmentService={recruitmentService}
+            currentMember={currentMemberRecord}
+            theme={activeTheme}
+            onBack={handleBackToWorld}
+          />
+        </Box>
       );
     }
 
     if (screen.kind === 'space' && screen.spaceId === 'space:rooftop' && chatService) {
       return (
-        <RoofTopScreen
-          chatService={chatService}
-          hub={realtimeHub}
-          actor={{
-            memberId: viewer.memberId,
-            nickname: viewer.nickname,
-            role: viewer.role,
-          }}
-          width={columns}
-          height={rows}
-          onBack={handleBackToWorld}
-        />
+        <Box flexDirection="column" width={columns} height={rows} backgroundColor={palette.background}>
+          <RoofTopScreen
+            chatService={chatService}
+            hub={realtimeHub}
+            actor={{
+              memberId: viewer.memberId,
+              nickname: viewer.nickname,
+              role: viewer.role,
+            }}
+            width={columns}
+            height={rows}
+            onBack={handleBackToWorld}
+          />
+        </Box>
       );
     }
 
     if (screen.kind === 'space' && screen.spaceId === 'space:focus' && focusService) {
       return (
-        <FocusScreen
-          focusService={focusService}
-          hub={realtimeHub}
-          actor={{
-            memberId: viewer.memberId,
-            nickname: viewer.nickname,
-            isGuest: viewer.isGuest,
-            sessionId: effectiveSessionId,
-          }}
-          width={columns}
-          height={rows}
-          onBack={handleBackToWorld}
-        />
+        <Box flexDirection="column" width={columns} height={rows} backgroundColor={palette.background}>
+          <FocusScreen
+            focusService={focusService}
+            hub={realtimeHub}
+            actor={{
+              memberId: viewer.memberId,
+              nickname: viewer.nickname,
+              isGuest: viewer.isGuest,
+              sessionId: effectiveSessionId,
+            }}
+            width={columns}
+            height={rows}
+            onBack={handleBackToWorld}
+          />
+        </Box>
       );
     }
 
     if (screen.kind === 'space' && screen.spaceId === 'space:living' && presenceService) {
       return (
-        <LivingRoomScreen
-          presenceService={presenceService}
-          hub={realtimeHub}
-          actor={{
-            memberId: viewer.memberId,
-            nickname: viewer.nickname,
-            isGuest: viewer.isGuest,
-            sessionId: effectiveSessionId,
-          }}
-          width={columns}
-          height={rows}
-          onReturnToLobby={handleBackToWorld}
-          onBack={handleBackToWorld}
-        />
+        <Box flexDirection="column" width={columns} height={rows} backgroundColor={palette.background}>
+          <LivingRoomScreen
+            presenceService={presenceService}
+            hub={realtimeHub}
+            actor={{
+              memberId: viewer.memberId,
+              nickname: viewer.nickname,
+              isGuest: viewer.isGuest,
+              sessionId: effectiveSessionId,
+            }}
+            width={columns}
+            height={rows}
+            onReturnToLobby={handleBackToWorld}
+            onBack={handleBackToWorld}
+          />
+        </Box>
       );
     }
 
@@ -696,7 +732,7 @@ export function WorldApp({
           sessionId={effectiveSessionId}
           width={columns}
           height={rows}
-          theme={theme}
+          theme={activeTheme}
           onListGrants={
             integrationAuthService
               ? () => integrationAuthService.listGrants(memberId)
@@ -742,7 +778,7 @@ export function WorldApp({
           adminNickname={viewer.nickname}
           width={columns}
           height={rows}
-          theme={theme}
+          theme={activeTheme}
           onBack={handleBackToWorld}
         />
       );
@@ -752,7 +788,7 @@ export function WorldApp({
       return (
         <OssDiscoveryScreen
           discoveryService={discoveryService}
-          theme={theme}
+          theme={activeTheme}
           width={columns}
           height={rows}
           onBack={handleBackToWorld}

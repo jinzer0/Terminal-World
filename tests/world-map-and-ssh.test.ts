@@ -466,6 +466,7 @@ test('ssh2 server generates/reuses 0600 ed25519 host key, serves PTY Ink UI with
 
     // Connect real ssh2 Client with 120x30 PTY and resize via window-change to 80x24
     const client = new SshClient();
+    let rawCaptured = '';
     let captured = '';
 
     await new Promise<void>((resolve, reject) => {
@@ -477,13 +478,21 @@ test('ssh2 server generates/reuses 0600 ed25519 host key, serves PTY Ink UI with
             return;
           }
           stream.on('data', (chunk: Buffer) => {
-            captured += stripAnsi(chunk.toString('utf8'));
+            const text = chunk.toString('utf8');
+            rawCaptured += text;
+            captured += stripAnsi(text);
           });
 
           (async () => {
             await delay(150);
             assert.match(captured, /TERMINAL WORLD/);
             assert.match(captured, /접속 게이트/);
+            assert.ok(rawCaptured.includes('\x1b[?1049h'), 'SSH PTY should enter alternate screen buffer');
+            assert.equal(
+              /(?<!\r)\n/.test(rawCaptured),
+              false,
+              'SSH PTY output must normalize bare LF to CRLF so raw terminals do not stripe/staircase',
+            );
 
             // Enter as guest (Enter key on default guest tab)
             captured = '';
