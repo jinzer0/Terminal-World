@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Box, Text, useInput } from 'ink';
 import type { MemberRecord } from '../../core/auth-service.js';
 import type {
@@ -9,31 +9,25 @@ import type {
 } from '../../core/board-service.js';
 import { ServiceError } from '../../core/errors.js';
 import type { ServiceTheme } from '../../service/validation.js';
+import {
+  Divider,
+  EmptyState,
+  ListRow,
+  NoticeBanner,
+  Panel,
+} from '../design/primitives.js';
+import { GLYPHS, resolveDesignTokens, truncateByWidth } from '../design/tokens.js';
 
 export interface CafeScreenProps {
   boardService: BoardService;
   currentMember: MemberRecord | null;
   initialBoardId?: string;
   theme?: ServiceTheme;
+  width?: number;
+  height?: number;
   onBack: () => void;
   onOpenRecruitment?: () => void;
 }
-
-interface ThemeColors {
-  text: string;
-  muted: string;
-  accent: string;
-  border: string;
-  error: string;
-  success: string;
-}
-
-const THEME_COLORS: Record<ServiceTheme, ThemeColors> = {
-  dark: { text: '#E5E7EB', muted: '#94A3B8', accent: '#38BDF8', border: '#334155', error: '#F87171', success: '#34D399' },
-  light: { text: '#111827', muted: '#4B5563', accent: '#0284C7', border: '#CBD5E1', error: '#DC2626', success: '#059669' },
-  green: { text: '#D1FAE5', muted: '#6EE7B7', accent: '#34D399', border: '#065F46', error: '#F87171', success: '#A7F3D0' },
-  amber: { text: '#FEF3C7', muted: '#FCD34D', accent: '#F59E0B', border: '#78350F', error: '#F87171', success: '#FDE68A' },
-};
 
 type CafeMode = 'boards' | 'posts' | 'detail' | 'createPost' | 'editPost' | 'createComment';
 
@@ -48,10 +42,12 @@ export function CafeScreen({
   currentMember,
   initialBoardId,
   theme = 'dark',
+  width = 96,
+  height = 26,
   onBack,
   onOpenRecruitment,
 }: CafeScreenProps) {
-  const palette = THEME_COLORS[theme] ?? THEME_COLORS.dark;
+  const tokens = useMemo(() => resolveDesignTokens(theme), [theme]);
   const [boards, setBoards] = useState<BoardRecord[]>([]);
   const [boardIndex, setBoardIndex] = useState(0);
   const [mode, setMode] = useState<CafeMode>(initialBoardId ? 'posts' : 'boards');
@@ -347,100 +343,188 @@ export function CafeScreen({
     }
   });
 
+  const splitBoards = width >= 88 && (mode === 'boards' || mode === 'posts');
+  const boardRailWidth = splitBoards ? 26 : width;
+
   return (
-    <Box flexDirection="column" borderStyle="round" borderColor={palette.border} paddingX={1}>
-      <Text color={palette.accent} bold>
-        CAFE · 7개 게시판 {activeBoard ? `> ${activeBoard.name}` : ''}
-      </Text>
-
-      {mode === 'boards' && (
-        <Box marginTop={1} flexDirection="column">
-          {boards.map((board, idx) => (
-            <Text key={board.id} color={idx === boardIndex ? palette.accent : palette.text}>
-              {idx === boardIndex ? '› ' : '  '}
-              [{board.id}] {board.name} — {board.description}
-            </Text>
-          ))}
-          <Box marginTop={1}>
-            <Text color={palette.muted}>↑↓ 게시판 선택 · Enter 입장 · Esc 월드 복귀</Text>
-          </Box>
-        </Box>
-      )}
-
-      {mode === 'posts' && activeBoard && (
-        <Box marginTop={1} flexDirection="column">
-          {posts.length === 0 ? (
-            <Text color={palette.muted}>게시글이 없어요.</Text>
-          ) : (
-            posts.map((post, idx) => (
-              <Text key={post.id} color={idx === postIndex ? palette.accent : palette.text}>
-                {idx === postIndex ? '› ' : '  '}
-                {post.title} · {post.authorNickname} · 댓글 {post.commentCount}
-              </Text>
-            ))
-          )}
-          <Box marginTop={1}>
-            <Text color={palette.muted}>
-              ↑↓ 선택 · Enter 보기 · w 글쓰기{hasMore ? ' · n 다음 페이지' : ''} · p 첫 페이지
-              {activeBoard.id === 'recruitment' && onOpenRecruitment ? ' · r 모집 필터' : ''} · Esc 게시판 목록
-            </Text>
-          </Box>
-        </Box>
-      )}
-
-      {mode === 'detail' && detail && (
-        <Box marginTop={1} flexDirection="column">
-          <Text color={palette.accent} bold>{detail.title}</Text>
-          <Text color={palette.muted}>
-            작성자: {detail.authorNickname} · 작성: {detail.createdAt}
-          </Text>
-          <Box marginTop={1}>
-            <Text color={palette.text}>{detail.body}</Text>
-          </Box>
-          <Box marginTop={1} flexDirection="column">
-            <Text color={palette.accent} bold>댓글 ({detail.comments.length})</Text>
-            {detail.comments.length === 0 ? (
-              <Text color={palette.muted}>등록된 댓글이 없어요.</Text>
-            ) : (
-              detail.comments.map((comment, idx) => (
-                <Text key={comment.id} color={idx === commentIndex ? palette.accent : palette.text}>
-                  {idx === commentIndex ? '› ' : '  '}
-                  {comment.authorNickname}: {comment.body}
+    <Box flexDirection="column" width={width} height={height} overflow="hidden">
+      <Box flexDirection="row" flexGrow={1} overflow="hidden">
+        {(mode === 'boards' || splitBoards) && (
+          <Panel
+            tokens={tokens}
+            title="CAFE · 게시판"
+            rightMeta={`${boards.length}개`}
+            focused={mode === 'boards'}
+            width={splitBoards ? boardRailWidth : undefined}
+            flexGrow={splitBoards ? 0 : 1}
+          >
+            {boards.map((board, idx) => (
+              <ListRow
+                key={board.id}
+                tokens={tokens}
+                selected={idx === boardIndex}
+                primary={board.name}
+                secondary={splitBoards ? undefined : board.description}
+                right={splitBoards ? undefined : board.id}
+                width={boardRailWidth - 4}
+              />
+            ))}
+            {mode === 'boards' && (
+              <Box marginTop={1}>
+                <Text color={tokens.fg.muted} wrap="truncate-end">
+                  ↑↓ 선택 {GLYPHS.separator} Enter 입장 {GLYPHS.separator} Esc 복귀
                 </Text>
+              </Box>
+            )}
+          </Panel>
+        )}
+
+        {mode === 'boards' && splitBoards && activeBoard && (
+          <Panel
+            tokens={tokens}
+            title={activeBoard.name}
+            subtitle={activeBoard.id}
+            focused={false}
+            flexGrow={1}
+          >
+            <Text color={tokens.fg.secondary} wrap="wrap">
+              {activeBoard.description}
+            </Text>
+            <Box marginTop={1}>
+              <Text color={tokens.accent.primary}>
+                {GLYPHS.pointer} Enter 키를 눌러 게시글 목록으로 이동하세요.
+              </Text>
+            </Box>
+          </Panel>
+        )}
+
+        {mode === 'posts' && activeBoard && (
+          <Panel
+            tokens={tokens}
+            title={`CAFE › ${activeBoard.name}`}
+            rightMeta={`${posts.length}건`}
+            focused
+            flexGrow={1}
+          >
+            {posts.length === 0 ? (
+              <EmptyState
+                tokens={tokens}
+                title="게시글이 없어요."
+                hint="w 키를 눌러 첫 게시글을 작성해 보세요."
+              />
+            ) : (
+              posts.slice(0, Math.max(4, height - 8)).map((post, idx) => (
+                <ListRow
+                  key={post.id}
+                  tokens={tokens}
+                  selected={idx === postIndex}
+                  primary={post.title}
+                  secondary={`@${post.authorNickname}`}
+                  right={`댓글 ${post.commentCount}`}
+                  width={(splitBoards ? width - boardRailWidth : width) - 4}
+                />
               ))
             )}
-          </Box>
-          <Box marginTop={1}>
-            <Text color={palette.muted}>
-              c 댓글 · e 글 수정 · d 글 삭제 · x 선택 댓글 삭제 · Esc 목록으로
+            <Box marginTop={1}>
+              <Text color={tokens.fg.muted} wrap="truncate-end">
+                ↑↓ 선택 {GLYPHS.separator} Enter 보기 {GLYPHS.separator} w 글쓰기
+                {hasMore ? ` ${GLYPHS.separator} n 다음` : ''} {GLYPHS.separator} p 첫페이지
+                {activeBoard.id === 'recruitment' && onOpenRecruitment ? ` ${GLYPHS.separator} r 모집필터` : ''}{' '}
+                {GLYPHS.separator} Esc 게시판
+              </Text>
+            </Box>
+          </Panel>
+        )}
+
+        {mode === 'detail' && detail && (
+          <Panel
+            tokens={tokens}
+            title={truncateByWidth(detail.title, Math.max(20, width - 24))}
+            rightMeta={`@${detail.authorNickname}`}
+            focused
+            flexGrow={1}
+          >
+            <Text color={tokens.fg.muted}>작성 시각: {detail.createdAt}</Text>
+            <Divider tokens={tokens} width={Math.max(20, width - 6)} />
+            <Box marginY={1}>
+              <Text color={tokens.fg.primary} wrap="wrap">
+                {detail.body}
+              </Text>
+            </Box>
+            <Divider tokens={tokens} label={`댓글 (${detail.comments.length})`} width={Math.max(20, width - 6)} />
+            <Box flexDirection="column" flexGrow={1} overflow="hidden">
+              {detail.comments.length === 0 ? (
+                <Text color={tokens.fg.muted}>등록된 댓글이 없어요.</Text>
+              ) : (
+                detail.comments.slice(0, Math.max(3, height - 14)).map((comment, idx) => (
+                  <ListRow
+                    key={comment.id}
+                    tokens={tokens}
+                    selected={idx === commentIndex}
+                    primary={`@${comment.authorNickname}: ${comment.body}`}
+                    width={width - 4}
+                  />
+                ))
+              )}
+            </Box>
+            <Text color={tokens.fg.muted} wrap="truncate-end">
+              c 댓글 {GLYPHS.separator} e 수정 {GLYPHS.separator} d 글삭제 {GLYPHS.separator} x 댓글삭제{' '}
+              {GLYPHS.separator} Esc 목록
             </Text>
-          </Box>
-        </Box>
-      )}
+          </Panel>
+        )}
 
-      {(mode === 'createPost' || mode === 'editPost') && (
-        <Box marginTop={1} flexDirection="column">
-          <Text color={palette.accent} bold>{mode === 'createPost' ? '새 게시글 작성' : '게시글 수정'}</Text>
-          <Text color={formField === 'title' ? palette.accent : palette.text}>
-            제목: {draftTitle}{formField === 'title' ? '_' : ''}
-          </Text>
-          <Text color={formField === 'body' ? palette.accent : palette.text}>
-            본문: {draftBody}{formField === 'body' ? '_' : ''}
-          </Text>
-          <Text color={palette.muted}>Tab 필드 전환 · Ctrl+S 저장 · Esc 취소</Text>
-        </Box>
-      )}
+        {(mode === 'createPost' || mode === 'editPost') && (
+          <Panel
+            tokens={tokens}
+            title={mode === 'createPost' ? '새 게시글 작성' : '게시글 수정'}
+            subtitle="편집 모드"
+            focused
+            flexGrow={1}
+          >
+            <Text
+              color={formField === 'title' ? tokens.accent.primary : tokens.fg.secondary}
+              bold={formField === 'title'}
+            >
+              {formField === 'title' ? GLYPHS.pointer : ' '} 제목: {draftTitle}
+              {formField === 'title' ? '█' : ''}
+            </Text>
+            <Box marginTop={1}>
+              <Text
+                color={formField === 'body' ? tokens.accent.primary : tokens.fg.secondary}
+                bold={formField === 'body'}
+              >
+                {formField === 'body' ? GLYPHS.pointer : ' '} 본문: {draftBody}
+                {formField === 'body' ? '█' : ''}
+              </Text>
+            </Box>
+            <Box marginTop={1}>
+              <Text color={tokens.fg.muted}>
+                Tab 필드 전환 {GLYPHS.separator} Ctrl+S 저장 {GLYPHS.separator} Esc 취소
+              </Text>
+            </Box>
+          </Panel>
+        )}
 
-      {mode === 'createComment' && (
-        <Box marginTop={1} flexDirection="column">
-          <Text color={palette.accent} bold>댓글 작성</Text>
-          <Text color={palette.text}>내용: {draftComment}_</Text>
-          <Text color={palette.muted}>Ctrl+S 저장 · Esc 취소</Text>
-        </Box>
-      )}
+        {mode === 'createComment' && (
+          <Panel tokens={tokens} title="댓글 작성" subtitle="편집 모드" focused flexGrow={1}>
+            <Text color={tokens.accent.primary} bold>
+              {GLYPHS.pointer} 내용: {draftComment}█
+            </Text>
+            <Box marginTop={1}>
+              <Text color={tokens.fg.muted}>
+                Ctrl+S 저장 {GLYPHS.separator} Esc 취소
+              </Text>
+            </Box>
+          </Panel>
+        )}
+      </Box>
 
-      {statusMessage ? <Text color={palette.success}>{statusMessage}</Text> : null}
-      {errorMessage ? <Text color={palette.error}>{errorMessage}</Text> : null}
+      {errorMessage ? (
+        <NoticeBanner tokens={tokens} tone="error" message={errorMessage} />
+      ) : statusMessage ? (
+        <NoticeBanner tokens={tokens} tone="success" message={statusMessage} />
+      ) : null}
     </Box>
   );
 }

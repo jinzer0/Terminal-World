@@ -1,10 +1,18 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Box, Text, useInput } from 'ink';
 import type { ChatMessageRecord, ChatService } from '../../core/chat-service.js';
 import { KST_OFFSET_MS } from '../../core/clock.js';
 import { generateId } from '../../core/crypto.js';
 import { toServiceError } from '../../core/errors.js';
 import type { RealtimeHub } from '../../core/realtime-hub.js';
+import type { ServiceTheme } from '../../service/validation.js';
+import {
+  EmptyState,
+  ListRow,
+  NoticeBanner,
+  Panel,
+} from '../design/primitives.js';
+import { GLYPHS, resolveDesignTokens } from '../design/tokens.js';
 
 export interface RoofTopActor {
   memberId: string | null;
@@ -16,6 +24,7 @@ export interface RoofTopScreenProps {
   chatService: ChatService;
   hub?: RealtimeHub;
   actor: RoofTopActor;
+  theme?: ServiceTheme;
   width?: number;
   height?: number;
   active?: boolean;
@@ -34,12 +43,14 @@ export function RoofTopScreen({
   chatService,
   hub,
   actor,
+  theme = 'dark',
   width = 80,
   height = 22,
   active = true,
   onBack,
   onReportMessage,
 }: RoofTopScreenProps) {
+  const tokens = useMemo(() => resolveDesignTokens(theme), [theme]);
   const [messages, setMessages] = useState<ChatMessageRecord[]>(() =>
     chatService.listRecentMessages(),
   );
@@ -223,48 +234,79 @@ export function RoofTopScreen({
     { isActive: active },
   );
 
-  const listHeight = Math.max(4, height - 6);
+  const listHeight = Math.max(4, height - 8);
   const startOffset = Math.max(0, Math.min(selectedIndex - Math.floor(listHeight / 2), Math.max(0, messages.length - listHeight)));
   const visible = messages.slice(startOffset, startOffset + listHeight);
 
   return (
-    <Box flexDirection="column" width={width} height={height} borderStyle="single" paddingX={1}>
-      <Box justifyContent="space-between">
-        <Text bold color="cyan">RoofTop 실시간 채팅 (최근 100건 · 14일 보관)</Text>
-        <Text dimColor>{actor.nickname ? `@${actor.nickname}` : '게스트(읽기 전용)'}</Text>
-      </Box>
-
-      <Box flexDirection="column" height={listHeight} marginY={1} overflow="hidden">
-        {visible.length === 0 ? (
-          <Text dimColor>아직 RoofTop 메시지가 없어요. 첫 인사를 남겨보세요.</Text>
-        ) : (
-          visible.map((msg, idx) => {
-            const actualIndex = startOffset + idx;
-            const selected = actualIndex === selectedIndex;
-            return (
-              <Text key={msg.id} color={selected ? 'yellow' : undefined} wrap="truncate-end">
-                {selected ? '› ' : '  '}[{formatKstHm(msg.sentAt)}] @{msg.authorNickname}: {msg.body}
-              </Text>
-            );
-          })
-        )}
-      </Box>
-
-      {confirmDeleteId ? (
-        <Text color="red">선택한 메시지를 삭제할까요? [Enter/y] 확인 · [Esc/n] 취소</Text>
-      ) : composing ? (
-        <Box flexDirection="column">
-          <Text color="green">입력 중 (Enter 전송 · Esc 취소): {draft}█</Text>
+    <Box flexDirection="column" width={width} height={height} overflow="hidden">
+      <Panel
+        tokens={tokens}
+        title="RoofTop · 실시간 채팅"
+        subtitle="최근 100건 · 14일 보관"
+        rightMeta={
+          actor.nickname
+            ? `@${actor.nickname} · ${messages.length}건`
+            : `게스트(읽기 전용) · ${messages.length}건`
+        }
+        focused={!composing}
+        flexGrow={1}
+      >
+        <Box flexDirection="column" height={listHeight} overflow="hidden">
+          {visible.length === 0 ? (
+            <EmptyState
+              tokens={tokens}
+              title="아직 RoofTop 메시지가 없어요."
+              hint={isGuest ? '로그인 후 채팅에 참여할 수 있습니다.' : 'Enter 또는 c 키를 눌러 첫 인사를 남겨보세요.'}
+            />
+          ) : (
+            visible.map((msg, idx) => {
+              const actualIndex = startOffset + idx;
+              return (
+                <ListRow
+                  key={msg.id}
+                  tokens={tokens}
+                  selected={actualIndex === selectedIndex}
+                  primary={`@${msg.authorNickname}: ${msg.body}`}
+                  right={formatKstHm(msg.sentAt)}
+                  width={width - 4}
+                />
+              );
+            })
+          )}
         </Box>
-      ) : (
-        <Text dimColor>
-          {isGuest
-            ? '↑↓ 스크롤 · Esc 복귀 · 게스트는 읽기 전용'
-            : `↑↓ 선택 · Enter/c 작성${isAdmin ? ' · d 삭제' : ''}${onReportMessage ? ' · r 신고' : ''} · Esc 복귀`}
-        </Text>
-      )}
 
-      {notice ? <Text color="yellow" wrap="truncate-end">{notice}</Text> : null}
+        {confirmDeleteId ? (
+          <NoticeBanner
+            tokens={tokens}
+            tone="error"
+            message="선택한 메시지를 삭제할까요? [Enter/y] 확인 · [Esc/n] 취소"
+          />
+        ) : composing ? (
+          <Box
+            borderStyle="bold"
+            borderColor={tokens.border.active}
+            paddingX={1}
+            backgroundColor={tokens.bg.elevated}
+          >
+            <Text color={tokens.accent.primary} bold>
+              {GLYPHS.pointer}{' '}
+            </Text>
+            <Text color={tokens.fg.primary}>
+              {draft}█
+            </Text>
+            <Text color={tokens.fg.muted}> (Enter 전송 · Esc 취소)</Text>
+          </Box>
+        ) : (
+          <Text color={tokens.fg.muted} wrap="truncate-end">
+            {isGuest
+              ? `↑↓ 스크롤 ${GLYPHS.separator} Esc 복귀 ${GLYPHS.separator} 게스트는 읽기 전용`
+              : `↑↓ 선택 ${GLYPHS.separator} Enter/c 작성${isAdmin ? ` ${GLYPHS.separator} d 삭제` : ''}${onReportMessage ? ` ${GLYPHS.separator} r 신고` : ''} ${GLYPHS.separator} Esc 복귀`}
+          </Text>
+        )}
+      </Panel>
+
+      {notice ? <NoticeBanner tokens={tokens} tone="warning" message={notice} /> : null}
     </Box>
   );
 }

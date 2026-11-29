@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Box, Text, useInput } from 'ink';
 import type { MemberRecord } from '../../core/auth-service.js';
 import { ServiceError } from '../../core/errors.js';
@@ -11,29 +11,24 @@ import type {
   RecruitmentType,
 } from '../../core/recruitment-service.js';
 import type { ServiceTheme } from '../../service/validation.js';
+import {
+  Divider,
+  EmptyState,
+  ListRow,
+  NoticeBanner,
+  Panel,
+  StatusBadge,
+} from '../design/primitives.js';
+import { GLYPHS, resolveDesignTokens } from '../design/tokens.js';
 
 export interface RecruitmentScreenProps {
   recruitmentService: RecruitmentService;
   currentMember: MemberRecord | null;
   theme?: ServiceTheme;
+  width?: number;
+  height?: number;
   onBack: () => void;
 }
-
-interface ThemeColors {
-  text: string;
-  muted: string;
-  accent: string;
-  border: string;
-  error: string;
-  success: string;
-}
-
-const THEME_COLORS: Record<ServiceTheme, ThemeColors> = {
-  dark: { text: '#E5E7EB', muted: '#94A3B8', accent: '#38BDF8', border: '#334155', error: '#F87171', success: '#34D399' },
-  light: { text: '#111827', muted: '#4B5563', accent: '#0284C7', border: '#CBD5E1', error: '#DC2626', success: '#059669' },
-  green: { text: '#D1FAE5', muted: '#6EE7B7', accent: '#34D399', border: '#065F46', error: '#F87171', success: '#A7F3D0' },
-  amber: { text: '#FEF3C7', muted: '#FCD34D', accent: '#F59E0B', border: '#78350F', error: '#F87171', success: '#FDE68A' },
-};
 
 type RecruitmentView = 'search' | 'bookmarks' | 'detail' | 'create';
 
@@ -75,9 +70,11 @@ export function RecruitmentScreen({
   recruitmentService,
   currentMember,
   theme = 'dark',
+  width = 96,
+  height = 26,
   onBack,
 }: RecruitmentScreenProps) {
-  const palette = THEME_COLORS[theme] ?? THEME_COLORS.dark;
+  const tokens = useMemo(() => resolveDesignTokens(theme), [theme]);
   const [view, setView] = useState<RecruitmentView>('search');
   const [typeFilter, setTypeFilter] = useState<RecruitmentType | undefined>(undefined);
   const [modeFilter, setModeFilter] = useState<ParticipationMode | undefined>(undefined);
@@ -357,115 +354,176 @@ export function RecruitmentScreen({
   });
 
   return (
-    <Box flexDirection="column" borderStyle="round" borderColor={palette.border} paddingX={1}>
-      <Text color={palette.accent} bold>
-        RECRUITMENT · 프로젝트/공모전 모집 {view === 'bookmarks' ? '(내 비공개 저장 목록)' : ''}
-      </Text>
-
-      {view === 'search' && (
-        <Box marginTop={1} flexDirection="column">
-          <Text color={palette.muted}>
-            필터 [1] 유형: {typeFilter ?? '전체'} · [2] 방식: {modeFilter ?? '전체'} · [3] 상태: {stateFilter ?? '전체'}
-          </Text>
-          {items.length === 0 ? (
-            <Text color={palette.muted}>조건에 맞는 모집글이 없어요.</Text>
-          ) : (
-            items.map((item, idx) => (
-              <Text key={item.id} color={idx === selectedIndex ? palette.accent : palette.text}>
-                {idx === selectedIndex ? '› ' : '  '}
-                {item.isBookmarked ? '★ ' : '  '}
-                [{item.recruitmentState === 'open' ? '모집 중' : '마감'}] [{item.recruitmentType}] {item.title} · {item.participationMode}
-                {item.region ? `(${item.region})` : ''}
+    <Box flexDirection="column" width={width} height={height} overflow="hidden">
+      <Panel
+        tokens={tokens}
+        title="RECRUITMENT · 프로젝트/공모전 모집"
+        subtitle={view === 'bookmarks' ? '내 비공개 저장 목록' : undefined}
+        rightMeta={view === 'search' ? `${items.length}건` : view === 'bookmarks' ? `${bookmarks.length}건` : undefined}
+        focused
+        flexGrow={1}
+      >
+        {view === 'search' && (
+          <Box flexDirection="column" flexGrow={1}>
+            <Text color={tokens.fg.secondary} wrap="truncate-end">
+              필터 [1] 유형: <Text color={tokens.accent.primary}>{typeFilter ?? '전체'}</Text> {GLYPHS.dot}{' '}
+              [2] 방식: <Text color={tokens.accent.primary}>{modeFilter ?? '전체'}</Text> {GLYPHS.dot}{' '}
+              [3] 상태: <Text color={tokens.accent.primary}>{stateFilter ?? '전체'}</Text>
+            </Text>
+            <Divider tokens={tokens} width={Math.max(20, width - 6)} />
+            {items.length === 0 ? (
+              <EmptyState
+                tokens={tokens}
+                title="조건에 맞는 모집글이 없어요."
+                hint="1/2/3 키로 필터를 변경하거나 w 키로 새 모집글을 작성해 보세요."
+              />
+            ) : (
+              items.slice(0, Math.max(4, height - 9)).map((item, idx) => (
+                <ListRow
+                  key={item.id}
+                  tokens={tokens}
+                  selected={idx === selectedIndex}
+                  primary={`${item.isBookmarked ? `${GLYPHS.pin} ` : ''}[${item.recruitmentType}] ${item.title}`}
+                  secondary={`${item.participationMode}${item.region ? `(${item.region})` : ''}`}
+                  right={item.recruitmentState === 'open' ? '모집중' : '마감'}
+                  width={width - 4}
+                />
+              ))
+            )}
+            <Box marginTop={1}>
+              <Text color={tokens.fg.muted} wrap="truncate-end">
+                1/2/3 필터 {GLYPHS.separator} ↑↓ 선택 {GLYPHS.separator} Enter 상세 {GLYPHS.separator} b 북마크{' '}
+                {GLYPHS.separator} m 저장목록 {GLYPHS.separator} w 작성 {GLYPHS.separator} Esc 복귀
               </Text>
-            ))
-          )}
-          <Box marginTop={1}>
-            <Text color={palette.muted}>
-              1/2/3 필터 · ↑↓ 선택 · Enter 상세 · b 북마크 · m 내 저장목록 · w 모집작성 · Esc 복귀
+            </Box>
+          </Box>
+        )}
+
+        {view === 'bookmarks' && (
+          <Box flexDirection="column" flexGrow={1}>
+            {bookmarks.length === 0 ? (
+              <EmptyState tokens={tokens} title="저장한 관심 모집글이 없어요." hint="모집 목록에서 b 키로 저장할 수 있습니다." />
+            ) : (
+              bookmarks.slice(0, Math.max(4, height - 8)).map((item, idx) => (
+                <ListRow
+                  key={item.id}
+                  tokens={tokens}
+                  selected={idx === selectedIndex}
+                  primary={`${GLYPHS.pin} ${item.title}`}
+                  right={item.recruitmentState === 'open' ? '모집중' : '마감'}
+                  width={width - 4}
+                />
+              ))
+            )}
+            <Box marginTop={1}>
+              <Text color={tokens.fg.muted}>
+                ↑↓ 선택 {GLYPHS.separator} Enter 상세 {GLYPHS.separator} b 저장해제 {GLYPHS.separator} m/Esc 목록
+              </Text>
+            </Box>
+          </Box>
+        )}
+
+        {view === 'detail' && selectedDetail && (
+          <Box flexDirection="column" flexGrow={1}>
+            <Box justifyContent="space-between">
+              <Text color={tokens.accent.primary} bold wrap="truncate-end">
+                {selectedDetail.title}
+              </Text>
+              <StatusBadge
+                tokens={tokens}
+                tone={selectedDetail.recruitmentState === 'open' ? 'success' : 'muted'}
+                label={selectedDetail.recruitmentState === 'open' ? '모집 중' : '마감'}
+              />
+            </Box>
+            <Text color={tokens.fg.muted}>
+              작성자: @{selectedDetail.authorNickname} {GLYPHS.dot} 유형: {selectedDetail.recruitmentType}{' '}
+              {GLYPHS.dot} 마감(UTC): {selectedDetail.deadlineAt}
+            </Text>
+            <Divider tokens={tokens} width={Math.max(20, width - 6)} />
+            <Text color={tokens.fg.primary}>진행 상태: {selectedDetail.progressNote}</Text>
+            <Text color={tokens.fg.primary}>모집 역할: {selectedDetail.roles.join(', ')}</Text>
+            <Text color={tokens.fg.primary}>
+              필요 기술: {selectedDetail.noSkillRequired ? '기술 무관' : selectedDetail.requiredSkills.join(', ')}
+            </Text>
+            <Text color={tokens.fg.primary}>
+              참여 기간/시간: {selectedDetail.participationPeriod} / {selectedDetail.weeklyTime}
+            </Text>
+            <Text color={tokens.fg.primary}>
+              참여 방식: {selectedDetail.participationMode}
+              {selectedDetail.region ? ` (${selectedDetail.region})` : ''}
+            </Text>
+            <Text color={tokens.accent.primary}>연락 수단(공개): {selectedDetail.contactMethod}</Text>
+            <Box marginY={1} flexGrow={1}>
+              <Text color={tokens.fg.secondary} wrap="wrap">
+                {selectedDetail.body}
+              </Text>
+            </Box>
+            <Text color={tokens.fg.muted}>
+              b {selectedDetail.isBookmarked ? '북마크 해제' : '북마크 저장'} {GLYPHS.separator} c 작성자 마감{' '}
+              {GLYPHS.separator} Esc 목록으로
             </Text>
           </Box>
-        </Box>
-      )}
+        )}
 
-      {view === 'bookmarks' && (
-        <Box marginTop={1} flexDirection="column">
-          {bookmarks.length === 0 ? (
-            <Text color={palette.muted}>저장한 관심 모집글이 없어요.</Text>
-          ) : (
-            bookmarks.map((item, idx) => (
-              <Text key={item.id} color={idx === selectedIndex ? palette.accent : palette.text}>
-                {idx === selectedIndex ? '› ' : '  '}★ [{item.recruitmentState === 'open' ? '모집 중' : '마감'}] {item.title}
-              </Text>
-            ))
-          )}
-          <Box marginTop={1}>
-            <Text color={palette.muted}>↑↓ 선택 · Enter 상세 · b 저장 해제 · m/Esc 모집 목록</Text>
-          </Box>
-        </Box>
-      )}
-
-      {view === 'detail' && selectedDetail && (
-        <Box marginTop={1} flexDirection="column">
-          <Text color={palette.accent} bold>
-            [{selectedDetail.recruitmentState === 'open' ? '모집 중' : '마감'}] {selectedDetail.title}
-          </Text>
-          <Text color={palette.muted}>
-            작성자: {selectedDetail.authorNickname} · 유형: {selectedDetail.recruitmentType} · 마감(UTC): {selectedDetail.deadlineAt}
-          </Text>
-          <Text color={palette.text}>진행 상태: {selectedDetail.progressNote}</Text>
-          <Text color={palette.text}>모집 역할: {selectedDetail.roles.join(', ')}</Text>
-          <Text color={palette.text}>
-            필요 기술: {selectedDetail.noSkillRequired ? '기술 무관' : selectedDetail.requiredSkills.join(', ')}
-          </Text>
-          <Text color={palette.text}>
-            참여 기간/시간: {selectedDetail.participationPeriod} / {selectedDetail.weeklyTime}
-          </Text>
-          <Text color={palette.text}>
-            참여 방식: {selectedDetail.participationMode}{selectedDetail.region ? ` (${selectedDetail.region})` : ''}
-          </Text>
-          <Text color={palette.accent}>연락 수단(공개): {selectedDetail.contactMethod}</Text>
-          <Box marginTop={1}>
-            <Text color={palette.text}>{selectedDetail.body}</Text>
-          </Box>
-          <Box marginTop={1}>
-            <Text color={palette.muted}>
-              b {selectedDetail.isBookmarked ? '북마크 해제' : '북마크 저장'} · c 작성자 마감 · Esc 목록으로
+        {view === 'create' && (
+          <Box flexDirection="column" flexGrow={1}>
+            <Text color={tokens.accent.primary} bold>
+              새 모집글 작성 (연락처 포함 전체 공개)
+            </Text>
+            <Text color={activeField === 'title' ? tokens.accent.primary : tokens.fg.primary}>
+              제목: {title}
+            </Text>
+            <Text color={activeField === 'body' ? tokens.accent.primary : tokens.fg.primary}>
+              본문: {body}
+            </Text>
+            <Text color={activeField === 'recruitmentType' ? tokens.accent.primary : tokens.fg.primary}>
+              유형(Space 전환): {recruitmentType}
+            </Text>
+            <Text color={activeField === 'progressNote' ? tokens.accent.primary : tokens.fg.primary}>
+              진행 상태: {progressNote}
+            </Text>
+            <Text color={activeField === 'roles' ? tokens.accent.primary : tokens.fg.primary}>
+              역할(쉼표 구분): {rolesText}
+            </Text>
+            <Text color={activeField === 'requiredSkills' ? tokens.accent.primary : tokens.fg.primary}>
+              기술(쉼표 구분): {skillsText}
+            </Text>
+            <Text color={activeField === 'noSkillRequired' ? tokens.accent.primary : tokens.fg.primary}>
+              기술 무관(Space): [{noSkillRequired ? 'x' : ' '}]
+            </Text>
+            <Text color={activeField === 'participationPeriod' ? tokens.accent.primary : tokens.fg.primary}>
+              참여 기간: {participationPeriod}
+            </Text>
+            <Text color={activeField === 'weeklyTime' ? tokens.accent.primary : tokens.fg.primary}>
+              주당 시간: {weeklyTime}
+            </Text>
+            <Text color={activeField === 'participationMode' ? tokens.accent.primary : tokens.fg.primary}>
+              방식(Space 전환): {participationMode}
+            </Text>
+            <Text color={activeField === 'region' ? tokens.accent.primary : tokens.fg.primary}>
+              지역(오프라인/혼합 필수): {region}
+            </Text>
+            <Text color={activeField === 'contactMethod' ? tokens.accent.primary : tokens.fg.primary}>
+              연락 수단: {contactMethod}
+            </Text>
+            <Text color={activeField === 'deadlineAt' ? tokens.accent.primary : tokens.fg.primary}>
+              마감일(KST YYYY-MM-DD): {deadlineAt}
+            </Text>
+            <Text color={activeField === 'ackPublic' ? tokens.accent.primary : tokens.fg.primary}>
+              공개 동의(Space): [{ackPublic ? 'x' : ' '}] 연락처 포함 전체 내용이 공개됩니다.
+            </Text>
+            <Text color={tokens.fg.muted}>
+              Tab 다음 항목 {GLYPHS.separator} Ctrl+S 게시 {GLYPHS.separator} Esc 취소
             </Text>
           </Box>
-        </Box>
-      )}
+        )}
+      </Panel>
 
-      {view === 'create' && (
-        <Box marginTop={1} flexDirection="column">
-          <Text color={palette.accent} bold>새 모집글 작성 (연락처 포함 전체 공개)</Text>
-          <Text color={activeField === 'title' ? palette.accent : palette.text}>제목: {title}</Text>
-          <Text color={activeField === 'body' ? palette.accent : palette.text}>본문: {body}</Text>
-          <Text color={activeField === 'recruitmentType' ? palette.accent : palette.text}>
-            유형(Space 전환): {recruitmentType}
-          </Text>
-          <Text color={activeField === 'progressNote' ? palette.accent : palette.text}>진행 상태: {progressNote}</Text>
-          <Text color={activeField === 'roles' ? palette.accent : palette.text}>역할(쉼표 구분): {rolesText}</Text>
-          <Text color={activeField === 'requiredSkills' ? palette.accent : palette.text}>기술(쉼표 구분): {skillsText}</Text>
-          <Text color={activeField === 'noSkillRequired' ? palette.accent : palette.text}>
-            기술 무관(Space): [{noSkillRequired ? 'x' : ' '}]
-          </Text>
-          <Text color={activeField === 'participationPeriod' ? palette.accent : palette.text}>참여 기간: {participationPeriod}</Text>
-          <Text color={activeField === 'weeklyTime' ? palette.accent : palette.text}>주당 시간: {weeklyTime}</Text>
-          <Text color={activeField === 'participationMode' ? palette.accent : palette.text}>
-            방식(Space 전환): {participationMode}
-          </Text>
-          <Text color={activeField === 'region' ? palette.accent : palette.text}>지역(오프라인/혼합 필수): {region}</Text>
-          <Text color={activeField === 'contactMethod' ? palette.accent : palette.text}>연락 수단: {contactMethod}</Text>
-          <Text color={activeField === 'deadlineAt' ? palette.accent : palette.text}>마감일(KST YYYY-MM-DD): {deadlineAt}</Text>
-          <Text color={activeField === 'ackPublic' ? palette.accent : palette.text}>
-            공개 동의(Space): [{ackPublic ? 'x' : ' '}] 연락처 포함 전체 내용이 공개됩니다.
-          </Text>
-          <Text color={palette.muted}>Tab 다음 항목 · Ctrl+S 게시 · Esc 취소</Text>
-        </Box>
-      )}
-
-      {statusMessage ? <Text color={palette.success}>{statusMessage}</Text> : null}
-      {errorMessage ? <Text color={palette.error}>{errorMessage}</Text> : null}
+      {errorMessage ? (
+        <NoticeBanner tokens={tokens} tone="error" message={errorMessage} />
+      ) : statusMessage ? (
+        <NoticeBanner tokens={tokens} tone="success" message={statusMessage} />
+      ) : null}
     </Box>
   );
 }

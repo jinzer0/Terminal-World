@@ -367,12 +367,14 @@ export function AuthGateScreen({
       paddingX={2}
       paddingY={1}
     >
-      <Text bold color={theme.accent}>
-        TERMINAL WORLD · 접속 게이트
-      </Text>
-      <Text color={theme.muted}>
-        Tab/↑↓ 이동 · 탭 바에서 ←/→ 또는 1~4 전환 · Ctrl+C 종료
-      </Text>
+      <Box justifyContent="space-between" paddingX={1} backgroundColor={theme.panel}>
+        <Text bold color={theme.accent}>
+          ◈ TERMINAL WORLD · 접속 게이트
+        </Text>
+        <Text color={theme.muted}>
+          Tab/↑↓ 이동 │ 1~4 탭 │ Ctrl+C 종료
+        </Text>
+      </Box>
 
       <Box marginTop={1} marginBottom={1} gap={2}>
         {MODES.map((item, idx) => {
@@ -385,7 +387,7 @@ export function AuthGateScreen({
               color={selected ? theme.accent : theme.muted}
               inverse={isTabFocus}
             >
-              {` [${idx + 1}] ${item.label} `}
+              {` ${selected ? '◉' : '○'} [${idx + 1}] ${item.label} `}
             </Text>
           );
         })}
@@ -393,8 +395,9 @@ export function AuthGateScreen({
 
       <Box
         flexDirection="column"
-        borderStyle="round"
-        borderColor={theme.border}
+        borderStyle="bold"
+        borderColor={theme.accent}
+        backgroundColor={theme.panel}
         paddingX={2}
         paddingY={1}
         flexGrow={1}

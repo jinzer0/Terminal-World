@@ -45,12 +45,14 @@ export function ConfirmDialog({
   return (
     <Box
       flexDirection="column"
-      borderStyle="double"
+      borderStyle="bold"
       borderColor={accentColor}
+      backgroundColor={theme.panel}
       paddingX={2}
       paddingY={1}
     >
       <Text bold color={accentColor}>
+        {destructive ? '⚠ ' : '◈ '}
         {title}
       </Text>
       <Box marginTop={1} marginBottom={1}>
@@ -62,18 +64,18 @@ export function ConfirmDialog({
           color={selected === 'confirm' ? accentColor : theme.muted}
           inverse={selected === 'confirm'}
         >
-          {` [${confirmLabel}] `}
+          {` ${selected === 'confirm' ? '▸' : ' '}[${confirmLabel}] `}
         </Text>
         <Text
           bold={selected === 'cancel'}
           color={selected === 'cancel' ? theme.accent : theme.muted}
           inverse={selected === 'cancel'}
         >
-          {` [${cancelLabel}] `}
+          {` ${selected === 'cancel' ? '▸' : ' '}[${cancelLabel}] `}
         </Text>
       </Box>
       <Box marginTop={1}>
-        <Text color={theme.muted}>←/→ 또는 Tab으로 선택 · Enter 실행 · Esc 취소</Text>
+        <Text color={theme.muted}>←/→ 또는 Tab 선택 │ Enter 실행 │ Esc 취소</Text>
       </Box>
     </Box>
   );

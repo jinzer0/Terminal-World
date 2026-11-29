@@ -1,9 +1,18 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Box, Text, useInput } from 'ink';
 import type { MemberRecord } from '../../core/auth-service.js';
 import { ServiceError } from '../../core/errors.js';
 import type { NoticeRecord, NoticeService } from '../../core/notice-service.js';
 import type { ServiceTheme } from '../../service/validation.js';
+import {
+  Divider,
+  EmptyState,
+  ListRow,
+  NoticeBanner,
+  Panel,
+  StatusBadge,
+} from '../design/primitives.js';
+import { GLYPHS, resolveDesignTokens, truncateByWidth } from '../design/tokens.js';
 
 export interface LobbyPresenceSummary {
   onlineMembers: Array<{ memberId: string; nickname: string }>;
@@ -16,24 +25,10 @@ export interface LobbyScreenProps {
   currentMember: MemberRecord | null;
   presence?: LobbyPresenceSummary;
   theme?: ServiceTheme;
+  width?: number;
+  height?: number;
   onBack: () => void;
 }
-
-interface ThemeColors {
-  text: string;
-  muted: string;
-  accent: string;
-  border: string;
-  error: string;
-  success: string;
-}
-
-const THEME_COLORS: Record<ServiceTheme, ThemeColors> = {
-  dark: { text: '#E5E7EB', muted: '#94A3B8', accent: '#38BDF8', border: '#334155', error: '#F87171', success: '#34D399' },
-  light: { text: '#111827', muted: '#4B5563', accent: '#0284C7', border: '#CBD5E1', error: '#DC2626', success: '#059669' },
-  green: { text: '#D1FAE5', muted: '#6EE7B7', accent: '#34D399', border: '#065F46', error: '#F87171', success: '#A7F3D0' },
-  amber: { text: '#FEF3C7', muted: '#FCD34D', accent: '#F59E0B', border: '#78350F', error: '#F87171', success: '#FDE68A' },
-};
 
 type LobbyMode = 'list' | 'detail' | 'create' | 'edit';
 
@@ -48,9 +43,11 @@ export function LobbyScreen({
   currentMember,
   presence = { onlineMembers: [], awayMembers: [], guestCount: 0 },
   theme = 'dark',
+  width = 96,
+  height = 26,
   onBack,
 }: LobbyScreenProps) {
-  const palette = THEME_COLORS[theme] ?? THEME_COLORS.dark;
+  const tokens = useMemo(() => resolveDesignTokens(theme), [theme]);
   const [mode, setMode] = useState<LobbyMode>('list');
   const [notices, setNotices] = useState<NoticeRecord[]>([]);
   const [selectedIndex, setSelectedIndex] = useState(0);
@@ -220,89 +217,162 @@ export function LobbyScreen({
     }
   });
 
-  return (
-    <Box flexDirection="column" borderStyle="round" borderColor={palette.border} paddingX={1}>
-      <Text color={palette.accent} bold>
-        LOBBY · 공지사항 & 접속 현황
-      </Text>
-      <Text color={palette.muted}>
-        온라인 회원 {presence.onlineMembers.length}명 · 자리비움 {presence.awayMembers.length}명 · 게스트 {presence.guestCount}명
-      </Text>
-      {presence.onlineMembers.length > 0 && (
-        <Text color={palette.text}>
-          온라인: {presence.onlineMembers.map(m => `@${m.nickname}`).join(', ')}
-        </Text>
-      )}
-      {presence.awayMembers.length > 0 && (
-        <Text color={palette.muted}>
-          자리비움: {presence.awayMembers.map(m => `@${m.nickname}`).join(', ')}
-        </Text>
-      )}
+  const previewNotice = notices[selectedIndex] ?? null;
+  const splitMode = width >= 88 && mode === 'list';
+  const listWidth = splitMode ? Math.floor(width * 0.52) : width;
 
-      <Box marginTop={1} flexDirection="column">
+  return (
+    <Box flexDirection="column" width={width} height={height} overflow="hidden">
+      {/* Top Presence Summary Strip */}
+      <Panel
+        tokens={tokens}
+        title="LOBBY · 접속 현황"
+        rightMeta={`온라인 ${presence.onlineMembers.length} · 자리비움 ${presence.awayMembers.length} · 게스트 ${presence.guestCount}`}
+        focused={false}
+        paddingX={1}
+      >
+        <Box justifyContent="space-between">
+          <Text color={tokens.fg.secondary} wrap="truncate-end">
+            {presence.onlineMembers.length > 0
+              ? `${GLYPHS.online} ${presence.onlineMembers.map(m => `@${m.nickname}`).join(', ')}`
+              : `${GLYPHS.info} 현재 온라인 회원이 없습니다.`}
+          </Text>
+          {presence.awayMembers.length > 0 ? (
+            <Text color={tokens.status.warning} wrap="truncate-end">
+              {GLYPHS.away} {presence.awayMembers.map(m => `@${m.nickname}`).join(', ')}
+            </Text>
+          ) : null}
+        </Box>
+      </Panel>
+
+      {/* Main Content Area */}
+      <Box flexDirection="row" flexGrow={1} overflow="hidden">
         {mode === 'list' && (
           <>
-            <Text color={palette.text} bold>
-              공지 목록 ({includeEnded ? '종료 포함' : '게시 중'})
-            </Text>
-            {notices.length === 0 ? (
-              <Text color={palette.muted}>등록된 공지가 없어요.</Text>
-            ) : (
-              notices.map((notice, idx) => (
-                <Text
-                  key={notice.id}
-                  color={idx === selectedIndex ? palette.accent : palette.text}
-                >
-                  {idx === selectedIndex ? '› ' : '  '}
-                  [{notice.publicationState === 'published' ? '게시 중' : '종료'}] {notice.title} · {notice.authorNickname}
+            <Panel
+              tokens={tokens}
+              title={`공지사항 (${includeEnded ? '종료 포함' : '게시 중'})`}
+              rightMeta={`${notices.length}건`}
+              focused
+              width={splitMode ? listWidth : undefined}
+              flexGrow={splitMode ? 0 : 1}
+            >
+              {notices.length === 0 ? (
+                <EmptyState
+                  tokens={tokens}
+                  title="등록된 공지가 없어요."
+                  hint={isAdmin ? 'n 키를 눌러 새 공지를 작성할 수 있습니다.' : 'a 키로 종료된 공지를 확인할 수 있습니다.'}
+                />
+              ) : (
+                notices.slice(0, Math.max(4, height - 10)).map((notice, idx) => (
+                  <ListRow
+                    key={notice.id}
+                    tokens={tokens}
+                    selected={idx === selectedIndex}
+                    primary={notice.title}
+                    secondary={notice.authorNickname}
+                    right={notice.publicationState === 'published' ? '게시' : '종료'}
+                    width={listWidth - 4}
+                  />
+                ))
+              )}
+              <Box marginTop={1}>
+                <Text color={tokens.fg.muted} wrap="truncate-end">
+                  ↑↓ 선택 {GLYPHS.separator} Enter 보기 {GLYPHS.separator} a 종료토글 {GLYPHS.separator} r 새로고침
+                  {isAdmin ? ` ${GLYPHS.separator} n 새 공지` : ''} {GLYPHS.separator} Esc 복귀
                 </Text>
-              ))
+              </Box>
+            </Panel>
+
+            {splitMode && (
+              <Panel
+                tokens={tokens}
+                title="공지 미리보기"
+                focused={false}
+                flexGrow={1}
+              >
+                {previewNotice ? (
+                  <Box flexDirection="column">
+                    <Box justifyContent="space-between">
+                      <Text bold color={tokens.accent.primary} wrap="truncate-end">
+                        {truncateByWidth(previewNotice.title, width - listWidth - 12)}
+                      </Text>
+                      <StatusBadge
+                        tokens={tokens}
+                        tone={previewNotice.publicationState === 'published' ? 'success' : 'muted'}
+                        label={previewNotice.publicationState === 'published' ? '게시 중' : '종료'}
+                      />
+                    </Box>
+                    <Text color={tokens.fg.muted}>
+                      @{previewNotice.authorNickname} {GLYPHS.dot} {previewNotice.createdAt}
+                    </Text>
+                    <Divider tokens={tokens} width={Math.max(16, width - listWidth - 6)} />
+                    <Text color={tokens.fg.primary} wrap="wrap">
+                      {previewNotice.body}
+                    </Text>
+                  </Box>
+                ) : (
+                  <EmptyState tokens={tokens} title="선택된 공지가 없습니다." />
+                )}
+              </Panel>
             )}
-            <Box marginTop={1}>
-              <Text color={palette.muted}>
-                ↑↓ 선택 · Enter 보기 · a 종료공지 토글 · r 새로고침{isAdmin ? ' · n 새 공지' : ''} · Esc 복귀
-              </Text>
-            </Box>
           </>
         )}
 
         {mode === 'detail' && selectedNotice && (
-          <>
-            <Text color={palette.accent} bold>
-              [{selectedNotice.publicationState === 'published' ? '게시 중' : '종료'}] {selectedNotice.title}
-            </Text>
-            <Text color={palette.muted}>
-              작성자: {selectedNotice.authorNickname} · 작성: {selectedNotice.createdAt}
-            </Text>
-            <Box marginTop={1}>
-              <Text color={palette.text}>{selectedNotice.body}</Text>
-            </Box>
-            <Box marginTop={1}>
-              <Text color={palette.muted}>
-                {isAdmin ? 'e 수정 · x 게시 종료 · ' : ''}Esc 목록으로
+          <Panel
+            tokens={tokens}
+            title={selectedNotice.title}
+            subtitle={selectedNotice.publicationState === 'published' ? '게시 중' : '종료'}
+            rightMeta={`@${selectedNotice.authorNickname}`}
+            focused
+            flexGrow={1}
+          >
+            <Text color={tokens.fg.muted}>작성 시각: {selectedNotice.createdAt}</Text>
+            <Divider tokens={tokens} width={Math.max(20, width - 6)} />
+            <Box flexGrow={1} marginY={1}>
+              <Text color={tokens.fg.primary} wrap="wrap">
+                {selectedNotice.body}
               </Text>
             </Box>
-          </>
+            <Text color={tokens.fg.muted}>
+              {isAdmin ? `e 수정 ${GLYPHS.separator} x 게시 종료 ${GLYPHS.separator} ` : ''}Esc 목록으로
+            </Text>
+          </Panel>
         )}
 
         {(mode === 'create' || mode === 'edit') && (
-          <>
-            <Text color={palette.accent} bold>
-              {mode === 'create' ? '새 공지 작성' : '공지 수정'}
+          <Panel
+            tokens={tokens}
+            title={mode === 'create' ? '새 공지 작성' : '공지 수정'}
+            subtitle="편집 모드"
+            focused
+            flexGrow={1}
+          >
+            <Text color={formField === 'title' ? tokens.accent.primary : tokens.fg.secondary} bold={formField === 'title'}>
+              {formField === 'title' ? GLYPHS.pointer : ' '} 제목: {draftTitle}
+              {formField === 'title' ? '█' : ''}
             </Text>
-            <Text color={formField === 'title' ? palette.accent : palette.text}>
-              제목: {draftTitle}{formField === 'title' ? '_' : ''}
-            </Text>
-            <Text color={formField === 'body' ? palette.accent : palette.text}>
-              본문: {draftBody}{formField === 'body' ? '_' : ''}
-            </Text>
-            <Text color={palette.muted}>Tab 필드 전환 · Ctrl+S 저장 · Esc 취소</Text>
-          </>
+            <Box marginTop={1}>
+              <Text color={formField === 'body' ? tokens.accent.primary : tokens.fg.secondary} bold={formField === 'body'}>
+                {formField === 'body' ? GLYPHS.pointer : ' '} 본문: {draftBody}
+                {formField === 'body' ? '█' : ''}
+              </Text>
+            </Box>
+            <Box marginTop={1}>
+              <Text color={tokens.fg.muted}>
+                Tab 필드 전환 {GLYPHS.separator} Ctrl+S 저장 {GLYPHS.separator} Esc 취소
+              </Text>
+            </Box>
+          </Panel>
         )}
       </Box>
 
-      {statusMessage ? <Text color={palette.success}>{statusMessage}</Text> : null}
-      {errorMessage ? <Text color={palette.error}>{errorMessage}</Text> : null}
+      {errorMessage ? (
+        <NoticeBanner tokens={tokens} tone="error" message={errorMessage} />
+      ) : statusMessage ? (
+        <NoticeBanner tokens={tokens} tone="success" message={statusMessage} />
+      ) : null}
     </Box>
   );
 }
