@@ -181,12 +181,14 @@ export function WorldApp({
   const [inspectorVisible, setInspectorVisible] = useState(true);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [helpVisible, setHelpVisible] = useState(false);
+  const [themeOverride, setThemeOverride] = useState<ServiceTheme | null>(null);
   const [statusNotice, setStatusNotice] = useState<{
     tone: 'success' | 'warning' | 'error' | 'info';
     message: string;
   } | null>(null);
 
   const activeTheme: ServiceTheme = useMemo(() => {
+    if (themeOverride) return themeOverride;
     if (viewer && !viewer.isGuest && viewer.memberId) {
       try {
         return profileService.getPersonalSpace(viewer.memberId).colorTheme;
@@ -195,7 +197,7 @@ export function WorldApp({
       }
     }
     return theme;
-  }, [profileService, theme, viewer, screen]);
+  }, [profileService, theme, themeOverride, viewer, screen]);
 
   const tokens = useMemo(() => resolveDesignTokens(activeTheme), [activeTheme]);
   const legacyPalette = useMemo(() => getThemePalette(activeTheme), [activeTheme]);
@@ -640,6 +642,34 @@ export function WorldApp({
         shortcut: 'i',
         category: '보기',
         onSelect: () => setInspectorVisible(prev => !prev),
+      },
+      {
+        id: 'theme:dark',
+        label: '테마: 다크 (Warm Charcoal & Copper)',
+        description: '차콜 바탕 + 구리/테라코타 포인트',
+        category: '테마',
+        onSelect: () => setThemeOverride('dark'),
+      },
+      {
+        id: 'theme:light',
+        label: '테마: 라이트 (Archival Paper & Sienna)',
+        description: '웜 페이퍼 바탕 + 번트 시에나 잉크',
+        category: '테마',
+        onSelect: () => setThemeOverride('light'),
+      },
+      {
+        id: 'theme:green',
+        label: '테마: 그린 (P1 Phosphor CRT)',
+        description: '정제된 클래식 그린 포스포 CRT',
+        category: '테마',
+        onSelect: () => setThemeOverride('green'),
+      },
+      {
+        id: 'theme:amber',
+        label: '테마: 앰버 (P3 Amber CRT)',
+        description: '정제된 클래식 앰버 포스포 CRT',
+        category: '테마',
+        onSelect: () => setThemeOverride('amber'),
       },
       {
         id: 'nav:archived',

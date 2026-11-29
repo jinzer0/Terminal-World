@@ -28,16 +28,16 @@ function buildPalette(theme: ServiceTheme): ThemePalette {
   return {
     id: t.id,
     label: t.label,
-    background: t.bg.base ?? '#0B1120',
-    panel: t.bg.surface ?? '#111827',
-    text: t.fg.primary ?? '#F1F5F9',
-    muted: t.fg.muted ?? '#94A3B8',
-    accent: t.accent.primary ?? '#38BDF8',
-    border: t.border.inactive ?? '#334155',
-    selected: t.bg.selected ?? '#1E3A5F',
-    success: t.status.success ?? '#34D399',
-    warning: t.status.warning ?? '#FBBF24',
-    error: t.status.error ?? '#F87171',
+    background: t.bg.base ?? '#141413',
+    panel: t.bg.surface ?? '#1B1B19',
+    text: t.fg.primary ?? '#EAE6DF',
+    muted: t.fg.muted ?? '#7A756B',
+    accent: t.accent.primary ?? '#D98A4E',
+    border: t.border.inactive ?? '#383631',
+    selected: t.bg.selected ?? '#2E2B25',
+    success: t.status.success ?? '#8FB573',
+    warning: t.status.warning ?? '#E2B55A',
+    error: t.status.error ?? '#D66A63',
   };
 }
 
