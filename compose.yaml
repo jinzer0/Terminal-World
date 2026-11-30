@@ -1,0 +1,12 @@
+services:
+  terminal-world:
+    build: .
+    ports:
+      - "127.0.0.1:2222:2222"
+    volumes:
+      - terminal-world-data:/data
+    init: true
+    restart: unless-stopped
+
+volumes:
+  terminal-world-data:

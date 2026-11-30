@@ -36,3 +36,7 @@ venv/
 .gjc/_session-*/.session-activity.json
 .gjc/_session-*/ultragoal/goals.json
 .gjc/_session-*/ultragoal/ledger.jsonl
+
+# Self-hosted community data and integration credentials
+/terminal-world-data/
+*.token

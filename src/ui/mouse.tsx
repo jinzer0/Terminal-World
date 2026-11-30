@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useRef, type ReactNode, type RefObject } from 'react';
-import { Box, useStdin, useStdout, type DOMElement } from 'ink';
+import { Box, useStdin, useStdout, type BoxProps, type DOMElement } from 'ink';
 import { getBoundingClientRect } from '@ink-tools/ink-mouse';
 import { Mouse, type MouseEvent, type ReadableStreamWithEncoding } from 'xterm-mouse';
 import type { TerminalStream } from './terminal-input.js';
@@ -47,13 +47,11 @@ export function MouseRoot({ children, input, enabled = true }: { children: React
   return <PointerRegistry.Provider value={handlers}>{children}</PointerRegistry.Provider>;
 }
 
-export function PointerBox({ children, enabled = true, onClick, onWheel, width, height }: {
+export function PointerBox({ children, enabled = true, onClick, onWheel, ...box }: BoxProps & {
   children: ReactNode;
   enabled?: boolean;
   onClick?: () => void;
   onWheel?: (direction: -1 | 1) => void;
-  width?: number;
-  height?: number;
 }) {
   const registry = useContext(PointerRegistry);
   if (!registry) throw new Error('PointerBox requires MouseRoot.');
@@ -68,5 +66,5 @@ export function PointerBox({ children, enabled = true, onClick, onWheel, width, 
     registry.add(current);
     return () => { registry.delete(current); };
   }, [current, registry]);
-  return <Box ref={ref} width={width} height={height} flexDirection="column">{children}</Box>;
+  return <Box flexDirection="column" {...box} ref={ref}>{children}</Box>;
 }

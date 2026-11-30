@@ -7,8 +7,11 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { useState } from 'react';
 import { Box, Text, render, useInput, usePaste } from 'ink';
 import { App } from '../src/App.js';
+import { CommunityService } from '../src/community/service.js';
+import { CommunityStore } from '../src/community/store.js';
+import { CommunityApp } from '../src/community/tui.js';
 import { runApplication } from '../src/cli.js';
-import { createProfile, validateState, type StateV1 } from '../src/model.js';
+import { createProfile, textWidth, validateState, type StateV1 } from '../src/model.js';
 import { StorageError } from '../src/storage.js';
 import { MouseRoot, PointerBox } from '../src/ui/mouse.js';
 import { createTerminalInput } from '../src/ui/terminal-input.js';
@@ -115,6 +118,67 @@ test('explicit mouse-off mode does not enable terminal mouse tracking', async ()
     streams.stdin.destroy();
     streams.stdout.destroy();
     streams.stderr.destroy();
+  }
+});
+
+test('community UI keeps the current form across window changes and the mouse uses the reflowed layout', async () => {
+  const streams = terminal();
+  streams.stdout.columns = 120;
+  const input = framedInput(streams);
+  const store = new CommunityStore(':memory:');
+  const service = new CommunityService(store);
+  const { session } = service.connect({ source: 'tui' });
+  const instance = render(<MouseRoot input={input.mouse}>
+    <CommunityApp service={service} session={session} />
+  </MouseRoot>, { ...streams, stdin: input.stdin, interactive: true, exitOnCtrlC: false, patchConsole: false });
+  const flush = async () => { await delay(35); await instance.waitUntilRenderFlush(); };
+  const resize = async (columns: number, rows: number) => {
+    streams.stdout.columns = columns;
+    streams.stdout.rows = rows;
+    streams.stdout.emit('resize');
+    await flush();
+    const frame = streams.frame().trimEnd().split('\n');
+    assert.ok(frame.length <= rows);
+    assert.ok(frame.every(line => textWidth(line) < columns));
+  };
+  const click = async (label: string) => {
+    const lines = streams.frame().split('\n');
+    const row = lines.findIndex(line => line.includes(label));
+    assert.ok(row >= 0, 'visible click target: ' + label);
+    const x = textWidth(lines[row].slice(0, lines[row].indexOf(label))) + 1;
+    streams.stdin.write(`\x1b[<0;${x};${row + 1}M\x1b[<0;${x};${row + 1}m`);
+    await flush();
+  };
+
+  try {
+    await flush();
+    assert.match(streams.frame(), /지금 접속/);
+    await resize(80, 17);
+    assert.match(streams.frame(), /Personal Spaces/);
+    assert.doesNotMatch(streams.frame(), /╭──◇──╮/);
+    await click('Cafe');
+    assert.match(streams.frame(), /개발 질문/);
+    await click('A 계정');
+    await click('회원가입');
+    await click('닉네임');
+    streams.stdin.write('DraftWorld');
+    await flush();
+    assert.match(streams.frame(), /▸ 닉네임.*DraftWorld/);
+    await resize(28, 9);
+    assert.match(streams.frame(), /28×9/);
+    await resize(120, 30);
+    assert.match(streams.frame(), /▸ 닉네임.*DraftWorld/);
+    await click('Esc 뒤로');
+    assert.match(streams.frame(), /기존 계정으로 입장/);
+  } finally {
+    instance.unmount();
+    await instance.waitUntilExit();
+    input.dispose();
+    streams.stdin.destroy();
+    streams.stdout.destroy();
+    streams.stderr.destroy();
+    service.disconnect(session);
+    store.close();
   }
 });
 

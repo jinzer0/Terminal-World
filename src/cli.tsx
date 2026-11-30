@@ -58,10 +58,16 @@ export async function runApplication(store: Store, options: RenderOptions = {}, 
 }
 
 export async function main(args = process.argv.slice(2)): Promise<void> {
+  if (['serve', 'community', 'call', 'watch', 'auth', 'mcp', 'admin', 'ops'].includes(args[0])) {
+    const { communityCommands } = await import('./community/commands.js');
+    await communityCommands(args[0], args.slice(1));
+    return;
+  }
   if (args.includes('--help')) {
     process.stdout.write([
       'Terminal World — macOS 로컬 TUI',
       '사용법: terminal-world [--no-mouse] [--help] [--version]',
+      'SSH 커뮤니티: terminal-world serve · 전체 명령: terminal-world call help',
       'Node.js 22 이상 필요. bunx도 기본적으로 Node shebang을 사용합니다.',
       '로비 / RoofTop / 내 터미널 / Mina·Jun·Sol 예시 터미널',
       '↑↓ 선택 · Enter 열기/전송 · Tab/Shift+Tab 포커스 · Esc 취소/뒤로 · Ctrl+C 종료',

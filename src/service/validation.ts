@@ -1,3 +1,5 @@
+import { stripVTControlCharacters } from 'node:util';
+
 /** Input rules for the shared service, following requirements sections 5.3 and 5.10–5.12. */
 export class ValidationError extends Error {
   readonly code = 'INVALID_INPUT';
@@ -16,6 +18,14 @@ const textRules = {
   chat: { max: 500, multiline: false, required: true },
   reason: { max: 1_000, multiline: true, required: true },
   introduction: { max: 500, multiline: true, required: false },
+  helpCommand: { max: 400, multiline: false, required: false },
+  helpEnvironment: { max: 200, multiline: false, required: false },
+  helpLog: { max: 4_000, multiline: true, required: false },
+  helpCause: { max: 1_000, multiline: true, required: true },
+  helpSolution: { max: 2_000, multiline: true, required: true },
+  helpSearch: { max: 100, multiline: false, required: false },
+  helpTopic: { max: 80, multiline: false, required: true },
+  helpDescription: { max: 500, multiline: true, required: false },
   status: { max: 80, multiline: false, required: false },
   technology: { max: 20, multiline: false, required: true },
   projectUrl: { max: 2_048, multiline: false, required: false },
@@ -115,4 +125,9 @@ export function parseRecoveryCode(value: unknown): string {
     throw new ValidationError('recoveryCode', '32자리 복구 코드를 확인해 주세요.');
   }
   return code.replaceAll('-', '');
+}
+
+export function parseHelpLog(value: unknown): string {
+  const plain = stripVTControlCharacters(string(value, 'helpLog'));
+  return parseText('helpLog', plain.replaceAll('\r\n', '\n').replaceAll('\r', '\n').replaceAll('\t', '    '));
 }
