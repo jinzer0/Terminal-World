@@ -386,9 +386,9 @@ test('WorldApp switches between 120x30 2.5D map and 80x24 list fallback, and pre
   try {
     await instance.waitUntilRenderFlush();
     await delay(40);
-    // 120x30 defaults to interactive space card grid
-    assert.match(term.output(), /공간 카드/);
-    assert.match(term.output(), /로비/);
+    // 120x30 defaults to 2.5D spatial world
+    assert.match(term.output(), /2\.5D 월드/);
+    assert.match(term.output(), /LOBBY/);
 
     // Press 'm' -> toggles to list exploration
     term.clear();
@@ -397,12 +397,19 @@ test('WorldApp switches between 120x30 2.5D map and 80x24 list fallback, and pre
     await instance.waitUntilRenderFlush();
     assert.match(term.output(), /목록 탐색/);
 
-    // Press 'm' -> toggles back to space card grid
+    // Press 'm' -> toggles to space card grid
     term.clear();
     term.stdin.write('m');
     await delay(40);
     await instance.waitUntilRenderFlush();
     assert.match(term.output(), /공간 카드/);
+
+    // Press 'm' -> cycles back to 2.5D world
+    term.clear();
+    term.stdin.write('m');
+    await delay(40);
+    await instance.waitUntilRenderFlush();
+    assert.match(term.output(), /2\.5D 월드/);
 
     // Shrink to 80x24 -> auto-falls back to list mode
     term.clear();
@@ -422,14 +429,14 @@ test('WorldApp switches between 120x30 2.5D map and 80x24 list fallback, and pre
     await instance.waitUntilRenderFlush();
     assert.match(term.output(), /80×24 이상/);
 
-    // Grow back to 120x30 -> restores space card grid and viewer '@티유아이'
+    // Grow back to 120x30 -> restores 2.5D world and viewer '@티유아이'
     term.clear();
     term.stdout.columns = 120;
     term.stdout.rows = 30;
     term.stdout.emit('resize');
     await delay(50);
     await instance.waitUntilRenderFlush();
-    assert.match(term.output(), /공간 카드/);
+    assert.match(term.output(), /2\.5D 월드/);
     assert.match(term.output(), /@티유아이/);
   } finally {
     instance.unmount();
@@ -498,7 +505,7 @@ test('ssh2 server generates/reuses 0600 ed25519 host key, serves PTY Ink UI with
             captured = '';
             stream.write('\r');
             await delay(150);
-            assert.match(captured, /공간 카드/);
+            assert.match(captured, /2\.5D 월드/);
 
             // Trigger SSH window-change resize to 80x24 -> auto list fallback!
             captured = '';
