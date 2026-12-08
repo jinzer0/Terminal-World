@@ -90,6 +90,7 @@ export async function main(args = process.argv.slice(2)): Promise<void> {
   const subcommand = findSubcommand(args);
 
   if (subcommand === 'serve') {
+    const sshHost = getFlagValue(args, 'ssh-host') ?? '127.0.0.1';
     const sshPort = Number(getFlagValue(args, 'ssh-port') ?? '2222');
     const bridgePort = Number(getFlagValue(args, 'bridge-port') ?? '4310');
     const mcpPort = Number(getFlagValue(args, 'mcp-port') ?? '4311');
@@ -100,6 +101,7 @@ export async function main(args = process.argv.slice(2)): Promise<void> {
 
     const server = await startWorldServer({
       dataDir,
+      sshHost,
       sshPort,
       bridgePort,
       mcpPort,
@@ -110,7 +112,7 @@ export async function main(args = process.argv.slice(2)): Promise<void> {
     });
     const lines = [
       `Terminal-World 서버 기동 완료 (dataDir: ${server.dataDir})`,
-      server.ssh ? `  SSH TUI : ssh -p ${server.ssh.port} localhost` : '  SSH TUI : 비활성',
+      server.ssh ? `  SSH TUI : ssh -p ${server.ssh.port} ${server.ssh.host === '0.0.0.0' ? 'localhost' : server.ssh.host}` : '  SSH TUI : 비활성',
       server.bridge ? `  Bridge  : ${server.bridge.baseUrl}` : '  Bridge  : 비활성',
       server.mcpHttp ? `  MCP HTTP: ${server.mcpHttp.url}` : '  MCP HTTP: 비활성 (기본 stdio: terminal-world mcp)',
     ];

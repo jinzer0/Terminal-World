@@ -17,6 +17,7 @@ Thumbs.db
 
 # Logs and caches
 *.log
+*.pid
 coverage/
 .nyc_output/
 *.tsbuildinfo
@@ -24,6 +25,13 @@ __pycache__/
 *.py[cod]
 .venv/
 venv/
+
+# Runtime server data, SQLite databases, and SSH host keys
+.terminal-world-data/
+*.db
+*.db-shm
+*.db-wal
+ssh_host_*_key
 
 # Machine-local agent state and personal overrides
 /.gjc/state/

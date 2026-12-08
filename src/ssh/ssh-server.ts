@@ -133,18 +133,18 @@ function createPtyStdout(channel: ServerChannel, initialCols: number, initialRow
             ? chunk
             : Buffer.from(chunk, encoding).toString('utf8');
 
-        let normalized = '';
-        for (let i = 0; i < text.length; i += 1) {
-          const ch = text[i]!;
-          if (ch === '\n' && !prevEndedWithCr) {
-            normalized += '\r\n';
-            prevEndedWithCr = false;
+        if (text.length > 0) {
+          let normalized: string;
+          if (!text.includes('\n')) {
+            normalized = text;
+          } else if (prevEndedWithCr && text[0] === '\n') {
+            normalized = '\n' + text.slice(1).replace(/(?<!\r)\n/g, '\r\n');
           } else {
-            normalized += ch;
-            prevEndedWithCr = ch === '\r';
+            normalized = text.replace(/(?<!\r)\n/g, '\r\n');
           }
+          prevEndedWithCr = text.charCodeAt(text.length - 1) === 13; // '\r'
+          channel.write(normalized);
         }
-        channel.write(normalized);
       }
       callback();
     },
@@ -176,6 +176,8 @@ export async function startSshServer(options: SshServerOptions): Promise<Running
 
   const server = new Ssh2Server({ hostKeys: [privateKeyPem] }, (client: Connection, info) => {
     const remoteIp = info.ip;
+    // Disable Nagle's algorithm so small incremental ANSI frames flush immediately over SSH.
+    (client as unknown as { _sock?: { setNoDelay?: (noDelay?: boolean) => void } })._sock?.setNoDelay?.(true);
     client.on('error', err => {
       options.onSessionError?.(`conn:${remoteIp}`, err);
     });
@@ -352,6 +354,8 @@ export async function startSshServer(options: SshServerOptions): Promise<Running
             stderr: stderr as unknown as NodeJS.WriteStream,
             interactive: true,
             alternateScreen: true,
+            incrementalRendering: true,
+            maxFps: 60,
             exitOnCtrlC: false,
             patchConsole: false,
           });
