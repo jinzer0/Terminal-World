@@ -36,6 +36,10 @@ ssh_host_*_key
 # Machine-local agent state and personal overrides
 /.gjc/state/
 /_bmad/config.user.toml
+/.agents/skills/designing-tuis/
+/.agents/skills/opentui/
+/.agents/skills/tui-design/
+/skills-lock.json
 
 # Execution records stay on disk; approved plans/specs remain source-bound.
 .gjc/_session-*/runtime/
