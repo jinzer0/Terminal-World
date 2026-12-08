@@ -92,6 +92,7 @@ export async function main(args = process.argv.slice(2)): Promise<void> {
   if (subcommand === 'serve') {
     const sshHost = getFlagValue(args, 'ssh-host') ?? '127.0.0.1';
     const sshPort = Number(getFlagValue(args, 'ssh-port') ?? '2222');
+    const bridgeHost = getFlagValue(args, 'bridge-host') ?? '127.0.0.1';
     const bridgePort = Number(getFlagValue(args, 'bridge-port') ?? '4310');
     const mcpPort = Number(getFlagValue(args, 'mcp-port') ?? '4311');
     const dataDir = getFlagValue(args, 'data-dir');
@@ -103,6 +104,7 @@ export async function main(args = process.argv.slice(2)): Promise<void> {
       dataDir,
       sshHost,
       sshPort,
+      bridgeHost,
       bridgePort,
       mcpPort,
       enableSsh,

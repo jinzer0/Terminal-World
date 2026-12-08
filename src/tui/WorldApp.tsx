@@ -854,16 +854,20 @@ export function WorldApp({
         onSelect: e.onActivate!,
       }));
 
+    const nextViewMode = cycleWorldViewMode(viewMode, columns, rows);
     cmds.push(
       {
         id: 'action:toggle-mode',
         label:
-          viewMode === '2.5d'
+          nextViewMode === 'list'
             ? '목록 탐색 보기로 전환'
-            : viewMode === 'list'
+            : nextViewMode === 'cards'
               ? '공간 카드 메뉴로 전환'
               : '2.5D 월드로 전환',
-        description: '홈 화면 표시 방식 변경 (2.5D / 목록 / 카드)',
+        description:
+          columns >= 120 && rows >= 30
+            ? '홈 화면 표시 방식 변경 (2.5D / 목록 / 카드)'
+            : '홈 화면 표시 방식 변경 (목록 / 카드)',
         shortcut: 'm',
         category: '보기',
         onSelect: () => {
@@ -1944,7 +1948,10 @@ export function WorldApp({
             : []),
           {
             key: 'm',
-            label: viewMode === '2.5d' ? '목록' : viewMode === 'list' ? '카드' : '2.5D',
+            label: (() => {
+              const next = cycleWorldViewMode(viewMode, columns, rows);
+              return next === 'list' ? '목록' : next === 'cards' ? '카드' : '2.5D';
+            })(),
             onClick: () => setViewMode(prev => cycleWorldViewMode(prev, columns, rows)),
           },
           {

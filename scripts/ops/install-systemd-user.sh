@@ -275,4 +275,4 @@ systemctl --user enable --now "${UNITS_TO_ENABLE[@]}"
 
 echo "Enabled and started: ${UNITS_TO_ENABLE[*]}"
 echo "Reminder: to keep user services running after logout, run:"
-echo "  sudo loginctl enable-linger \"${USER}\""
+echo "  sudo loginctl enable-linger \"${USER:-$(id -un)}\""

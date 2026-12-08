@@ -211,7 +211,7 @@ export const WorldMapView = memo(function WorldMapView({
               <StatusBadge
                 tokens={tokens}
                 tone="info"
-                label={`접속 ${remoteAvatars.length}명`}
+                label={`다른 접속 ${remoteAvatars.length}명`}
               />
             </Box>
           ) : null}

@@ -439,7 +439,7 @@ test('systemd --user templates and ops scripts pass syntax checks and dry-run re
   const statusScript = join(opsDir, 'status.sh');
 
   assert.match(serverTemplate, /Restart=always/);
-  assert.match(serverTemplate, /dist\/cli\.js serve/);
+  assert.match(serverTemplate, /dist\/cli\.js" serve/);
   assert.match(serverTemplate, /NoNewPrivileges=true/);
 
   assert.match(tunnelTemplate, /Restart=always/);
@@ -497,7 +497,7 @@ test('systemd --user templates and ops scripts pass syntax checks and dry-run re
     assert.match(renderedServer, /WorkingDirectory=\/opt\/terminal-world/);
     assert.match(
       renderedServer,
-      /ExecStart=\/usr\/local\/bin\/node \/opt\/terminal-world\/dist\/cli\.js serve --data-dir \/var\/lib\/terminal-world --ssh-host 127\.0\.0\.1 --ssh-port 2222 --bridge-host 127\.0\.0\.1 --bridge-port 4310/,
+      /ExecStart="\/usr\/local\/bin\/node" "\/opt\/terminal-world\/dist\/cli\.js" serve --data-dir "\/var\/lib\/terminal-world" --ssh-host 127\.0\.0\.1 --ssh-port 2222 --bridge-host 127\.0\.0\.1 --bridge-port 4310/,
     );
     assert.match(
       renderedTunnel,
