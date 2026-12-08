@@ -5,6 +5,7 @@ import { ServiceError } from '../../core/errors.js';
 import type { NoticeRecord, NoticeService } from '../../core/notice-service.js';
 import type { ServiceTheme } from '../../service/validation.js';
 import {
+  ActionButton,
   Divider,
   EmptyState,
   ListRow,
@@ -273,14 +274,50 @@ export function LobbyScreen({
                     secondary={notice.authorNickname}
                     right={notice.publicationState === 'published' ? '게시' : '종료'}
                     width={listWidth - 4}
+                    onClick={() => {
+                      setSelectedIndex(idx);
+                      try {
+                        setSelectedNotice(noticeService.getNotice(notice.id));
+                        setMode('detail');
+                        setErrorMessage('');
+                      } catch (err) {
+                        setErrorMessage(formatError(err));
+                      }
+                    }}
                   />
                 ))
               )}
-              <Box marginTop={1}>
-                <Text color={tokens.fg.muted} wrap="truncate-end">
-                  ↑↓ 선택 {GLYPHS.separator} Enter 보기 {GLYPHS.separator} a 종료토글 {GLYPHS.separator} r 새로고침
-                  {isAdmin ? ` ${GLYPHS.separator} n 새 공지` : ''} {GLYPHS.separator} Esc 복귀
-                </Text>
+              <Box marginTop={1} flexDirection="row" gap={1}>
+                <ActionButton
+                  tokens={tokens}
+                  shortcut="a"
+                  label={includeEnded ? '게시중만' : '종료포함'}
+                  onClick={() => setIncludeEnded(prev => !prev)}
+                />
+                <ActionButton
+                  tokens={tokens}
+                  shortcut="r"
+                  label="새로고침"
+                  onClick={() => {
+                    refreshNotices();
+                    setStatusMessage('공지 목록을 새로고침했어요.');
+                  }}
+                />
+                {isAdmin ? (
+                  <ActionButton
+                    tokens={tokens}
+                    shortcut="n"
+                    label="새 공지"
+                    onClick={() => {
+                      setDraftTitle('');
+                      setDraftBody('');
+                      setFormField('title');
+                      setMode('create');
+                      setErrorMessage('');
+                    }}
+                  />
+                ) : null}
+                <ActionButton tokens={tokens} shortcut="Esc" label="복귀" onClick={onBack} />
               </Box>
             </Panel>
 

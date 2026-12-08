@@ -10,6 +10,7 @@ import type {
 import { ServiceError } from '../../core/errors.js';
 import type { ServiceTheme } from '../../service/validation.js';
 import {
+  ActionButton,
   Divider,
   EmptyState,
   ListRow,
@@ -390,6 +391,14 @@ export function CafeScreen({
                 secondary={splitBoards ? undefined : board.description}
                 right={splitBoards ? undefined : board.id}
                 width={boardRailWidth - 4}
+                onClick={() => {
+                  setBoardIndex(idx);
+                  if (board.id === 'recruitment' && onOpenRecruitment) {
+                    onOpenRecruitment();
+                  } else {
+                    setMode('posts');
+                  }
+                }}
               />
             ))}
             {mode === 'boards' && (
@@ -445,16 +454,50 @@ export function CafeScreen({
                   secondary={`@${post.authorNickname}`}
                   right={`댓글 ${post.commentCount}`}
                   width={(splitBoards ? width - boardRailWidth : width) - 4}
+                  onClick={() => {
+                    setPostIndex(idx);
+                    try {
+                      setDetail(boardService.getPost(post.id));
+                      setCommentIndex(0);
+                      setMode('detail');
+                      setErrorMessage('');
+                    } catch (err) {
+                      setErrorMessage(formatError(err));
+                    }
+                  }}
                 />
               ))
             )}
-            <Box marginTop={1}>
-              <Text color={tokens.fg.muted} wrap="truncate-end">
-                ↑↓ 선택 {GLYPHS.separator} Enter 보기 {GLYPHS.separator} w 글쓰기
-                {hasMore ? ` ${GLYPHS.separator} n 다음` : ''} {GLYPHS.separator} p 첫페이지
-                {activeBoard.id === 'recruitment' && onOpenRecruitment ? ` ${GLYPHS.separator} r 모집필터` : ''}{' '}
-                {GLYPHS.separator} Esc 게시판
-              </Text>
+            <Box marginTop={1} flexDirection="row" gap={1}>
+              <ActionButton
+                tokens={tokens}
+                shortcut="w"
+                label="글쓰기"
+                onClick={() => {
+                  if (!currentMember) {
+                    setErrorMessage('로그인한 회원만 글을 작성할 수 있어요.');
+                    return;
+                  }
+                  setDraftTitle('');
+                  setDraftBody('');
+                  setFormField('title');
+                  setMode('createPost');
+                }}
+              />
+              {hasMore ? (
+                <ActionButton
+                  tokens={tokens}
+                  shortcut="n"
+                  label="다음"
+                  onClick={() => activeBoard && loadPosts(activeBoard.id, nextCursor)}
+                />
+              ) : null}
+              <ActionButton
+                tokens={tokens}
+                shortcut="Esc"
+                label="게시판"
+                onClick={() => setMode('boards')}
+              />
             </Box>
           </Panel>
         )}
@@ -486,15 +529,49 @@ export function CafeScreen({
                     selected={idx === commentIndex}
                     primary={`@${comment.authorNickname}: ${comment.body}`}
                     width={width - 4}
+                    onClick={() => setCommentIndex(idx)}
                   />
                 ))
               )}
             </Box>
-            <Text color={tokens.fg.muted} wrap="truncate-end">
-              c 댓글 {GLYPHS.separator} e 수정 {GLYPHS.separator} d 글삭제 {GLYPHS.separator} x 댓글삭제
-              {onReportTarget ? ` ${GLYPHS.separator} r 글신고 ${GLYPHS.separator} R 댓글신고` : ''}{' '}
-              {GLYPHS.separator} Esc 목록
-            </Text>
+            <Box flexDirection="row" gap={1}>
+              <ActionButton
+                tokens={tokens}
+                shortcut="c"
+                label="댓글"
+                onClick={() => {
+                  if (!currentMember) {
+                    setErrorMessage('로그인한 회원만 댓글을 작성할 수 있어요.');
+                    return;
+                  }
+                  setDraftComment('');
+                  setMode('createComment');
+                }}
+              />
+              {onReportTarget ? (
+                <ActionButton
+                  tokens={tokens}
+                  shortcut="r"
+                  label="글신고"
+                  onClick={() => {
+                    if (!currentMember) {
+                      setErrorMessage('로그인한 회원만 신고할 수 있어요.');
+                      return;
+                    }
+                    onReportTarget('post', detail.id, `[게시글] ${detail.title}`);
+                  }}
+                />
+              ) : null}
+              <ActionButton
+                tokens={tokens}
+                shortcut="Esc"
+                label="목록"
+                onClick={() => {
+                  setDetail(null);
+                  setMode('posts');
+                }}
+              />
+            </Box>
           </Panel>
         )}
 

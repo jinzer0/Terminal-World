@@ -10,6 +10,7 @@ import { DEFAULT_SPACE_ID } from '../../core/presence-service.js';
 import type { RealtimeHub } from '../../core/realtime-hub.js';
 import type { ServiceTheme } from '../../service/validation.js';
 import {
+  ActionButton,
   Divider,
   EmptyState,
   NoticeBanner,
@@ -182,9 +183,16 @@ export function LivingRoomScreen({
           )}
         </Box>
 
-        <Text color={tokens.fg.muted}>
-          Enter/l Lobby로 이동(자리 비움 해제) {GLYPHS.separator} Esc 복귀
-        </Text>
+        <Box flexDirection="row" gap={1}>
+          <ActionButton
+            tokens={tokens}
+            shortcut="Enter/l"
+            label="Lobby로 이동 (자리 비움 해제)"
+            active
+            onClick={leaveLivingRoom}
+          />
+          {onBack ? <ActionButton tokens={tokens} shortcut="Esc" label="복귀" onClick={onBack} /> : null}
+        </Box>
       </Panel>
       {notice ? <NoticeBanner tokens={tokens} tone="warning" message={notice} /> : null}
     </Box>

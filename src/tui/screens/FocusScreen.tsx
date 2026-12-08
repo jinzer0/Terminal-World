@@ -10,6 +10,7 @@ import { toServiceError } from '../../core/errors.js';
 import type { RealtimeHub } from '../../core/realtime-hub.js';
 import type { ServiceTheme } from '../../service/validation.js';
 import {
+  ActionButton,
   Divider,
   EmptyState,
   NoticeBanner,
@@ -18,6 +19,7 @@ import {
   renderSparkline,
   StatusBadge,
 } from '../design/primitives.js';
+import { ClickableBox } from '../design/pointer.js';
 import { GLYPHS, resolveDesignTokens } from '../design/tokens.js';
 
 export type FocusTab = 'status' | 'history' | 'ranking';
@@ -182,7 +184,7 @@ export function FocusScreen({
         focused
         flexGrow={1}
       >
-        <Box gap={2} marginBottom={1}>
+        <Box gap={1} marginBottom={1}>
           {([
             ['status', '1', '상태/타이머'],
             ['history', '2', '내 집중 기록'],
@@ -190,14 +192,15 @@ export function FocusScreen({
           ] as const).map(([key, num, label]) => {
             const selected = tab === key;
             return (
-              <Text
-                key={key}
-                bold={selected}
-                inverse={selected && tokens.noColor}
-                color={selected ? tokens.accent.primary : tokens.fg.muted}
-              >
-                {selected ? GLYPHS.selected : GLYPHS.unselected} [{num}] {label}
-              </Text>
+              <ClickableBox key={key} onClick={() => setTab(key)} flexDirection="row">
+                <Text
+                  bold={selected}
+                  inverse={selected && tokens.noColor}
+                  color={selected ? tokens.accent.primary : tokens.fg.muted}
+                >
+                  {selected ? GLYPHS.selected : GLYPHS.unselected} [{num}] {label}
+                </Text>
+              </ClickableBox>
             );
           })}
         </Box>
@@ -295,11 +298,18 @@ export function FocusScreen({
           ) : null}
         </Box>
 
-        <Text color={tokens.fg.muted}>
-          {tab === 'status' && !isGuest
-            ? `s/Enter 시작·중단 ${GLYPHS.separator} Tab/1-3 탭 이동 ${GLYPHS.separator} Esc 복귀`
-            : `Tab/1-3 탭 이동 ${GLYPHS.separator} Esc 복귀`}
-        </Text>
+        <Box flexDirection="row" gap={1}>
+          {tab === 'status' && !isGuest ? (
+            <ActionButton
+              tokens={tokens}
+              shortcut="s"
+              label={status?.activeSession ? '집중 중단' : '집중 시작'}
+              active
+              onClick={toggleFocus}
+            />
+          ) : null}
+          {onBack ? <ActionButton tokens={tokens} shortcut="Esc" label="복귀" onClick={onBack} /> : null}
+        </Box>
       </Panel>
       {notice ? <NoticeBanner tokens={tokens} tone="warning" message={notice} /> : null}
     </Box>

@@ -11,6 +11,7 @@ import type {
 import { ServiceError } from '../../core/errors.js';
 import type { ServiceTheme } from '../../service/validation.js';
 import {
+  ActionButton,
   Divider,
   EmptyState,
   ListRow,
@@ -18,6 +19,7 @@ import {
   Panel,
   StatusBadge,
 } from '../design/primitives.js';
+import { ClickableBox } from '../design/pointer.js';
 import { GLYPHS, resolveDesignTokens, type SemanticTokens } from '../design/tokens.js';
 
 export type OssDiscoveryTab = 'issues' | 'popular';
@@ -251,20 +253,36 @@ export function OssDiscoveryScreen({
       >
         <Box justifyContent="space-between">
           <Box gap={2}>
-            <Text
-              bold={activeTab === 'issues'}
-              inverse={activeTab === 'issues' && tokens.noColor}
-              color={activeTab === 'issues' ? tokens.accent.primary : tokens.fg.muted}
+            <ClickableBox
+              onClick={() => {
+                setSelectedDetail(null);
+                setActiveTab('issues');
+              }}
+              flexDirection="row"
             >
-              {activeTab === 'issues' ? GLYPHS.selected : GLYPHS.unselected} [1] 기여 이슈 탐색 + 데모 AI 설명
-            </Text>
-            <Text
-              bold={activeTab === 'popular'}
-              inverse={activeTab === 'popular' && tokens.noColor}
-              color={activeTab === 'popular' ? tokens.accent.primary : tokens.fg.muted}
+              <Text
+                bold={activeTab === 'issues'}
+                inverse={activeTab === 'issues' && tokens.noColor}
+                color={activeTab === 'issues' ? tokens.accent.primary : tokens.fg.muted}
+              >
+                {activeTab === 'issues' ? GLYPHS.selected : GLYPHS.unselected} [1] 기여 이슈 탐색 + 데모 AI 설명
+              </Text>
+            </ClickableBox>
+            <ClickableBox
+              onClick={() => {
+                setSelectedDetail(null);
+                setActiveTab('popular');
+              }}
+              flexDirection="row"
             >
-              {activeTab === 'popular' ? GLYPHS.selected : GLYPHS.unselected} [2] 공개 인기 저장소
-            </Text>
+              <Text
+                bold={activeTab === 'popular'}
+                inverse={activeTab === 'popular' && tokens.noColor}
+                color={activeTab === 'popular' ? tokens.accent.primary : tokens.fg.muted}
+              >
+                {activeTab === 'popular' ? GLYPHS.selected : GLYPHS.unselected} [2] 공개 인기 저장소
+              </Text>
+            </ClickableBox>
           </Box>
           <Text color={tokens.fg.muted}>
             언어:[{languageFilter || '전체'}] 토픽:[{topicFilter || '전체'}] 검색:[{queryFilter || '없음'}]
@@ -309,16 +327,52 @@ export function OssDiscoveryScreen({
         {selectedDetail ? (
           <IssueDetailPane detail={selectedDetail} tokens={tokens} width={width - 4} />
         ) : activeTab === 'issues' ? (
-          <IssuesTabPane result={issuesResult} cursor={issueCursor} tokens={tokens} width={width - 4} />
+          <IssuesTabPane
+            result={issuesResult}
+            cursor={issueCursor}
+            tokens={tokens}
+            width={width - 4}
+            onSelectIssue={(idx, issue) => {
+              setIssueCursor(idx);
+              void openIssueDetail(issue);
+            }}
+          />
         ) : (
-          <PopularReposTabPane result={popularResult} cursor={repoCursor} tokens={tokens} width={width - 4} />
+          <PopularReposTabPane
+            result={popularResult}
+            cursor={repoCursor}
+            tokens={tokens}
+            width={width - 4}
+            onSelectRepo={idx => setRepoCursor(idx)}
+          />
         )}
 
-        <Box marginTop={1}>
-          <Text color={tokens.fg.muted} wrap="truncate-end">
-            Tab/1/2 탭 {GLYPHS.separator} l 언어 {GLYPHS.separator} t 토픽 {GLYPHS.separator} / 검색{' '}
-            {GLYPHS.separator} c 초기화 {GLYPHS.separator} r 갱신 {GLYPHS.separator} Esc 복귀
-          </Text>
+        <Box marginTop={1} flexDirection="row" gap={1}>
+          <ActionButton
+            tokens={tokens}
+            shortcut="r"
+            label="갱신"
+            onClick={() => void loadCurrentTab(activeTab, true)}
+          />
+          <ActionButton
+            tokens={tokens}
+            shortcut="c"
+            label="필터초기화"
+            onClick={() => {
+              setLanguageFilter('');
+              setTopicFilter('');
+              setQueryFilter('');
+            }}
+          />
+          <ActionButton
+            tokens={tokens}
+            shortcut="Esc"
+            label={selectedDetail ? '목록' : '복귀'}
+            onClick={() => {
+              if (selectedDetail) setSelectedDetail(null);
+              else onBack();
+            }}
+          />
         </Box>
       </Panel>
 
@@ -332,11 +386,13 @@ function IssuesTabPane({
   cursor,
   tokens,
   width,
+  onSelectIssue,
 }: {
   result: ContributionIssuesResult | null;
   cursor: number;
   tokens: SemanticTokens;
   width: number;
+  onSelectIssue?: (idx: number, issue: ExternalIssueView) => void;
 }) {
   const items = result?.items ?? [];
   return (
@@ -358,6 +414,7 @@ function IssuesTabPane({
                 primary={`[${issue.repo.sizeTierLabel}] ${issue.id} — ${issue.title}`}
                 right={`${issue.repo.newbornLabel} · ${issue.repo.trend7dLabel}`}
                 width={width}
+                onClick={() => onSelectIssue?.(idx, issue)}
               />
               <Text color={tokens.fg.muted} wrap="truncate-end">
                 {'    '}언어: {issue.repo.language ?? '미확인'} {GLYPHS.dot} 라이선스:{' '}
@@ -376,11 +433,13 @@ function PopularReposTabPane({
   cursor,
   tokens,
   width,
+  onSelectRepo,
 }: {
   result: PopularReposResult | null;
   cursor: number;
   tokens: SemanticTokens;
   width: number;
+  onSelectRepo?: (idx: number) => void;
 }) {
   const items: OpenSourceRepoView[] = result?.items ?? [];
   return (
@@ -401,6 +460,7 @@ function PopularReposTabPane({
             secondary={`${repo.language ?? '미확인'} · ${repo.licenseSpdx ?? '미확인'}`}
             right={`${repo.sizeTierLabel} · ${repo.trend7dLabel}`}
             width={width}
+            onClick={() => onSelectRepo?.(idx)}
           />
         ))
       )}

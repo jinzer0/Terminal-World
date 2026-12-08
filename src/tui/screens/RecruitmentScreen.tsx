@@ -12,6 +12,7 @@ import type {
 } from '../../core/recruitment-service.js';
 import type { ServiceTheme } from '../../service/validation.js';
 import {
+  ActionButton,
   Divider,
   EmptyState,
   ListRow,
@@ -365,11 +366,38 @@ export function RecruitmentScreen({
       >
         {view === 'search' && (
           <Box flexDirection="column" flexGrow={1}>
-            <Text color={tokens.fg.secondary} wrap="truncate-end">
-              필터 [1] 유형: <Text color={tokens.accent.primary}>{typeFilter ?? '전체'}</Text> {GLYPHS.dot}{' '}
-              [2] 방식: <Text color={tokens.accent.primary}>{modeFilter ?? '전체'}</Text> {GLYPHS.dot}{' '}
-              [3] 상태: <Text color={tokens.accent.primary}>{stateFilter ?? '전체'}</Text>
-            </Text>
+            <Box flexDirection="row" gap={1}>
+              <ActionButton
+                tokens={tokens}
+                shortcut="1"
+                label={`유형:${typeFilter ?? '전체'}`}
+                onClick={() => setTypeFilter(prev => cycleNext(TYPE_CYCLE, prev))}
+              />
+              <ActionButton
+                tokens={tokens}
+                shortcut="2"
+                label={`방식:${modeFilter ?? '전체'}`}
+                onClick={() => setModeFilter(prev => cycleNext(MODE_CYCLE, prev))}
+              />
+              <ActionButton
+                tokens={tokens}
+                shortcut="3"
+                label={`상태:${stateFilter ?? '전체'}`}
+                onClick={() => setStateFilter(prev => cycleNext(STATE_CYCLE, prev))}
+              />
+              <ActionButton
+                tokens={tokens}
+                shortcut="m"
+                label="저장목록"
+                onClick={() => {
+                  if (!currentMember) {
+                    setErrorMessage('로그인한 회원만 관심 모집글 목록을 볼 수 있어요.');
+                    return;
+                  }
+                  setView('bookmarks');
+                }}
+              />
+            </Box>
             <Divider tokens={tokens} width={Math.max(20, width - 6)} />
             {items.length === 0 ? (
               <EmptyState
@@ -387,6 +415,18 @@ export function RecruitmentScreen({
                   secondary={`${item.participationMode}${item.region ? `(${item.region})` : ''}`}
                   right={item.recruitmentState === 'open' ? '모집중' : '마감'}
                   width={width - 4}
+                  onClick={() => {
+                    setSelectedIndex(idx);
+                    try {
+                      setSelectedDetail(
+                        recruitmentService.getRecruitment(item.id, currentMember?.id ?? null),
+                      );
+                      setView('detail');
+                      setErrorMessage('');
+                    } catch (err) {
+                      setErrorMessage(formatError(err));
+                    }
+                  }}
                 />
               ))
             )}

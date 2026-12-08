@@ -7,6 +7,7 @@ import { toServiceError } from '../../core/errors.js';
 import type { RealtimeHub } from '../../core/realtime-hub.js';
 import type { ServiceTheme } from '../../service/validation.js';
 import {
+  ActionButton,
   EmptyState,
   ListRow,
   NoticeBanner,
@@ -270,6 +271,7 @@ export function RoofTopScreen({
                   primary={`@${msg.authorNickname}: ${msg.body}`}
                   right={formatKstHm(msg.sentAt)}
                   width={width - 4}
+                  onClick={() => setSelectedIndex(actualIndex)}
                 />
               );
             })
@@ -299,11 +301,45 @@ export function RoofTopScreen({
             <Text color={tokens.fg.muted}> (Enter 전송 · Esc 취소)</Text>
           </Box>
         ) : (
-          <Text color={tokens.fg.muted} wrap="truncate-end">
-            {isGuest
-              ? `↑↓ 스크롤 ${GLYPHS.separator} Esc 복귀 ${GLYPHS.separator} 게스트는 읽기 전용`
-              : `↑↓ 선택 ${GLYPHS.separator} Enter/c 작성${isAdmin ? ` ${GLYPHS.separator} d 삭제` : ''}${onReportMessage ? ` ${GLYPHS.separator} r 신고` : ''} ${GLYPHS.separator} Esc 복귀`}
-          </Text>
+          <Box flexDirection="row" gap={1}>
+            {!isGuest ? (
+              <ActionButton
+                tokens={tokens}
+                shortcut="Enter/c"
+                label="작성"
+                active
+                onClick={() => {
+                  setComposing(true);
+                  setNotice('');
+                }}
+              />
+            ) : (
+              <Text color={tokens.fg.muted}>게스트 읽기 전용</Text>
+            )}
+            {isAdmin && messages[selectedIndex] ? (
+              <ActionButton
+                tokens={tokens}
+                shortcut="d"
+                label="삭제"
+                onClick={() => {
+                  const target = messages[selectedIndex];
+                  if (target) setConfirmDeleteId(target.id);
+                }}
+              />
+            ) : null}
+            {!isGuest && onReportMessage && messages[selectedIndex] ? (
+              <ActionButton
+                tokens={tokens}
+                shortcut="r"
+                label="신고"
+                onClick={() => {
+                  const target = messages[selectedIndex];
+                  if (target) onReportMessage(target.id, target.authorNickname);
+                }}
+              />
+            ) : null}
+            {onBack ? <ActionButton tokens={tokens} shortcut="Esc" label="복귀" onClick={onBack} /> : null}
+          </Box>
         )}
       </Panel>
 
