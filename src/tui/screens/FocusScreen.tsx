@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Box, Text, useInput } from 'ink';
+import { KST_OFFSET_MS } from '../../core/clock.js';
 import type {
   FocusHistoryResult,
   FocusRankingEntry,
@@ -11,16 +12,20 @@ import type { RealtimeHub } from '../../core/realtime-hub.js';
 import type { ServiceTheme } from '../../service/validation.js';
 import {
   ActionButton,
+  computeScrollWindow,
   Divider,
   EmptyState,
+  ListRow,
   NoticeBanner,
   Panel,
   ProgressGauge,
   renderSparkline,
   StatusBadge,
+  TabBar,
+  type TabBarItem,
 } from '../design/primitives.js';
 import { ClickableBox } from '../design/pointer.js';
-import { GLYPHS, resolveDesignTokens } from '../design/tokens.js';
+import { GLYPHS, LAYOUT, resolveDesignTokens } from '../design/tokens.js';
 
 export type FocusTab = 'status' | 'history' | 'ranking';
 
@@ -42,6 +47,17 @@ export interface FocusScreenProps {
   onBack?: () => void;
 }
 
+interface NoticeState {
+  tone: 'success' | 'warning' | 'error' | 'info';
+  message: string;
+}
+
+const FOCUS_TABS: readonly TabBarItem[] = [
+  { id: 'status', shortcut: '1', label: '상태/타이머', compactLabel: '상태' },
+  { id: 'history', shortcut: '2', label: '내 집중 기록', compactLabel: '기록' },
+  { id: 'ranking', shortcut: '3', label: '일별 랭킹', compactLabel: '랭킹' },
+];
+
 export function formatDurationHms(totalSeconds: number): string {
   const safe = Math.max(0, Math.floor(totalSeconds));
   const hours = Math.floor(safe / 3600);
@@ -52,6 +68,35 @@ export function formatDurationHms(totalSeconds: number): string {
     String(minutes).padStart(2, '0'),
     String(seconds).padStart(2, '0'),
   ].join(':');
+}
+
+function toKstParts(iso: string): { date: string; time: string } | null {
+  const ms = new Date(iso).getTime();
+  if (Number.isNaN(ms)) return null;
+  const kst = new Date(ms + KST_OFFSET_MS);
+  const mm = String(kst.getUTCMonth() + 1).padStart(2, '0');
+  const dd = String(kst.getUTCDate()).padStart(2, '0');
+  const hh = String(kst.getUTCHours()).padStart(2, '0');
+  const min = String(kst.getUTCMinutes()).padStart(2, '0');
+  return { date: `${mm}-${dd}`, time: `${hh}:${min}` };
+}
+
+function formatKstInterval(startedAt: string, endedAt: string | null): string {
+  const start = toKstParts(startedAt);
+  if (!start) {
+    return `${startedAt} ~ ${endedAt ?? '진행 중'}`;
+  }
+  if (!endedAt) {
+    return `${start.date} ${start.time} ~ 진행 중`;
+  }
+  const end = toKstParts(endedAt);
+  if (!end) {
+    return `${start.date} ${start.time} ~ ${endedAt}`;
+  }
+  if (start.date === end.date) {
+    return `${start.date} ${start.time} ~ ${end.time}`;
+  }
+  return `${start.date} ${start.time} ~ ${end.date} ${end.time}`;
 }
 
 export function FocusScreen({
@@ -75,12 +120,17 @@ export function FocusScreen({
   const [ranking, setRanking] = useState<FocusRankingEntry[]>(() =>
     focusService.getDailyRanking(),
   );
-  const [notice, setNotice] = useState('');
+  const [historyCursor, setHistoryCursor] = useState(0);
+  const [rankingCursor, setRankingCursor] = useState(0);
+  const [statusFetchedAtMs, setStatusFetchedAtMs] = useState(() => Date.now());
+  const [tickNowMs, setTickNowMs] = useState(() => Date.now());
+  const [notice, setNotice] = useState<NoticeState | null>(null);
 
   const isGuest = actor.isGuest || !actor.memberId;
 
-  const refresh = useCallback(() => {
+  const refresh = useCallback((): boolean => {
     try {
+      const now = Date.now();
       setRanking(focusService.getDailyRanking());
       if (actor.memberId && !actor.isGuest) {
         setStatus(focusService.getFocusStatus(actor.memberId));
@@ -89,14 +139,19 @@ export function FocusScreen({
         setStatus(null);
         setHistory(null);
       }
+      setStatusFetchedAtMs(now);
+      setTickNowMs(now);
+      return true;
     } catch (error) {
-      setNotice(toServiceError(error).message);
+      setNotice({ tone: 'error', message: toServiceError(error).message });
+      return false;
     }
   }, [actor.isGuest, actor.memberId, focusService]);
 
+  // Refresh on mount and on tab switch (not on the 1-second timer).
   useEffect(() => {
     refresh();
-  }, [refresh]);
+  }, [refresh, tab]);
 
   useEffect(() => {
     if (!hub) return;
@@ -105,37 +160,78 @@ export function FocusScreen({
     });
   }, [hub, refresh]);
 
-  // Update elapsed HH:MM:SS display every second while an active focus session is running.
+  // Only tick local elapsed display every 1 second while an active focus session is running.
+  const activeSessionId = status?.activeSession?.id ?? null;
   useEffect(() => {
-    if (!status?.activeSession) return;
+    if (!activeSessionId) return;
     const timer = setInterval(() => {
-      refresh();
+      setTickNowMs(Date.now());
     }, 1000);
     return () => clearInterval(timer);
-  }, [refresh, status?.activeSession]);
+  }, [activeSessionId]);
+
+  const historyItems = history?.sessions ?? [];
+  useEffect(() => {
+    setHistoryCursor(prev => Math.max(0, Math.min(prev, Math.max(0, historyItems.length - 1))));
+  }, [historyItems.length]);
+
+  useEffect(() => {
+    setRankingCursor(prev => Math.max(0, Math.min(prev, Math.max(0, ranking.length - 1))));
+  }, [ranking.length]);
+
+  const handleManualRefresh = useCallback(() => {
+    if (refresh()) {
+      setNotice({ tone: 'success', message: '집중 현황 및 랭킹을 새로고침했어요.' });
+    }
+  }, [refresh]);
+
+  const cycleTab = useCallback(
+    (reverse = false) => {
+      const order: FocusTab[] = ['status', 'history', 'ranking'];
+      const delta = reverse ? order.length - 1 : 1;
+      setTab(prev => order[(order.indexOf(prev) + delta) % order.length]!);
+    },
+    [],
+  );
 
   const toggleFocus = useCallback(() => {
     if (isGuest || !actor.memberId) {
-      setNotice('게스트는 집중 추적을 시작할 수 없어요. 일별 랭킹을 확인해 보세요.');
+      setNotice({
+        tone: 'warning',
+        message: '게스트는 집중 추적을 시작할 수 없어요. 일별 랭킹을 확인해 보세요.',
+      });
       return;
     }
     try {
       if (status?.activeSession) {
         const stopped = focusService.stopFocus(actor.memberId);
-        setNotice(`집중 추적을 중단했어요 (${formatDurationHms(stopped.countedSeconds ?? 0)} 기록).`);
+        setNotice({
+          tone: 'success',
+          message: `집중 추적을 중단했어요 (${formatDurationHms(stopped.countedSeconds ?? 0)} 기록).`,
+        });
       } else {
         if (!actor.sessionId) {
-          setNotice('지속 연결 세션이 없어 집중 추적을 시작할 수 없어요.');
+          setNotice({
+            tone: 'warning',
+            message: '지속 연결 세션이 없어 집중 추적을 시작할 수 없어요.',
+          });
           return;
         }
         focusService.startFocus(actor.memberId, actor.sessionId);
-        setNotice('집중 추적을 시작했어요 (목표 시간 없음).');
+        setNotice({
+          tone: 'success',
+          message: '집중 추적을 시작했어요 (목표 시간 없음).',
+        });
       }
       refresh();
     } catch (error) {
-      setNotice(toServiceError(error).message);
+      setNotice({ tone: 'error', message: toServiceError(error).message });
     }
   }, [actor.memberId, actor.sessionId, focusService, isGuest, refresh, status?.activeSession]);
+
+  const noticeRows = notice ? 1 : 0;
+  // Panel title (1) + TabBar (1) + Divider (1) + body marginY (2) + ActionBar (1) + NoticeBanner (0|1)
+  const bodyHeight = Math.max(3, height - 6 - noticeRows);
 
   useInput(
     (input, key) => {
@@ -144,9 +240,7 @@ export function FocusScreen({
         return;
       }
       if (key.tab) {
-        const order: FocusTab[] = ['status', 'history', 'ranking'];
-        const nextIndex = (order.indexOf(tab) + (key.shift ? order.length - 1 : 1)) % order.length;
-        setTab(order[nextIndex]!);
+        cycleTab(key.shift);
         return;
       }
       if (input === '1') {
@@ -161,50 +255,100 @@ export function FocusScreen({
         setTab('ranking');
         return;
       }
+      if (input === 'r') {
+        handleManualRefresh();
+        return;
+      }
       if (tab === 'status' && (input === 's' || key.return)) {
         toggleFocus();
+        return;
+      }
+      if (tab === 'history') {
+        const maxIdx = Math.max(0, historyItems.length - 1);
+        if (key.upArrow || input === 'k') {
+          setHistoryCursor(prev => Math.max(0, prev - 1));
+          return;
+        }
+        if (key.downArrow || input === 'j') {
+          setHistoryCursor(prev => Math.min(maxIdx, prev + 1));
+          return;
+        }
+        if (key.pageUp) {
+          setHistoryCursor(prev => Math.max(0, prev - bodyHeight));
+          return;
+        }
+        if (key.pageDown) {
+          setHistoryCursor(prev => Math.min(maxIdx, prev + bodyHeight));
+          return;
+        }
+      }
+      if (tab === 'ranking') {
+        const maxIdx = Math.max(0, ranking.length - 1);
+        if (key.upArrow || input === 'k') {
+          setRankingCursor(prev => Math.max(0, prev - 1));
+          return;
+        }
+        if (key.downArrow || input === 'j') {
+          setRankingCursor(prev => Math.min(maxIdx, prev + 1));
+          return;
+        }
+        if (key.pageUp) {
+          setRankingCursor(prev => Math.max(0, prev - bodyHeight));
+          return;
+        }
+        if (key.pageDown) {
+          setRankingCursor(prev => Math.min(maxIdx, prev + bodyHeight));
+        }
       }
     },
     { isActive: active },
   );
 
-  const bodyHeight = Math.max(4, height - 9);
-  const recentDurations = (history?.sessions ?? [])
+  const liveDeltaSeconds = status?.activeSession
+    ? Math.max(0, Math.floor((tickNowMs - statusFetchedAtMs) / 1000))
+    : 0;
+  const displayedElapsedSeconds = status
+    ? status.currentElapsedSeconds + liveDeltaSeconds
+    : 0;
+  const displayedTodayTotalSeconds = status
+    ? status.todayTotalSeconds + liveDeltaSeconds
+    : 0;
+
+  const recentDurations = historyItems
     .slice(0, 12)
     .reverse()
     .map(s => s.countedSeconds ?? 0);
-  const dailyVisualRatio = status ? Math.min(1, status.todayTotalSeconds / (4 * 3600)) : 0;
+  const dailyVisualRatio = status ? Math.min(1, displayedTodayTotalSeconds / (4 * 3600)) : 0;
+
+  const rowWidth = Math.min(LAYOUT.maxReadingWidth, Math.max(24, width - 4));
+  const historyWindow = computeScrollWindow(historyItems.length, historyCursor, bodyHeight);
+  const rankingWindow = computeScrollWindow(ranking.length, rankingCursor, bodyHeight);
+
+  const actorLabel = actor.nickname ? `@${actor.nickname}` : '게스트';
+  const rightMeta =
+    tab === 'history' && !isGuest && historyItems.length > 0
+      ? `${actorLabel} · ${historyWindow.positionLabel}`
+      : tab === 'ranking' && ranking.length > 0
+        ? `${actorLabel} · ${rankingWindow.positionLabel}`
+        : actorLabel;
 
   return (
     <Box flexDirection="column" width={width} height={height} overflow="hidden">
       <Panel
         tokens={tokens}
-        title="Focus Room · 집중 타이머 & 일별 랭킹 (KST)"
-        rightMeta={actor.nickname ? `@${actor.nickname}` : '게스트'}
+        title={width < 88 ? 'Focus Room · 집중 타이머 (KST)' : 'Focus Room · 집중 타이머 & 일별 랭킹 (KST)'}
+        rightMeta={rightMeta}
         focused
         flexGrow={1}
       >
-        <Box gap={1} marginBottom={1}>
-          {([
-            ['status', '1', '상태/타이머'],
-            ['history', '2', '내 집중 기록'],
-            ['ranking', '3', '일별 랭킹'],
-          ] as const).map(([key, num, label]) => {
-            const selected = tab === key;
-            return (
-              <ClickableBox key={key} onClick={() => setTab(key)} flexDirection="row">
-                <Text
-                  bold={selected}
-                  inverse={selected && tokens.noColor}
-                  color={selected ? tokens.accent.primary : tokens.fg.muted}
-                >
-                  {selected ? GLYPHS.selected : GLYPHS.unselected} [{num}] {label}
-                </Text>
-              </ClickableBox>
-            );
-          })}
-        </Box>
-        <Divider tokens={tokens} width={Math.max(20, width - 6)} />
+        <TabBar
+          tokens={tokens}
+          items={FOCUS_TABS}
+          activeId={tab}
+          compact={width < 88}
+          onSelect={id => setTab(id as FocusTab)}
+        />
+        <Divider tokens={tokens} width={Math.max(20, width - 4)} />
 
         <Box flexDirection="column" height={bodyHeight} marginY={1} overflow="hidden">
           {tab === 'status' ? (
@@ -224,14 +368,14 @@ export function FocusScreen({
                     glyph={status.activeSession ? GLYPHS.online : GLYPHS.offline}
                   />
                   <Text bold color={tokens.fg.primary}>
-                    {GLYPHS.timer} 현재 구간: {formatDurationHms(status.currentElapsedSeconds)}
+                    {GLYPHS.timer} 현재 구간: {formatDurationHms(displayedElapsedSeconds)}
                   </Text>
                 </Box>
                 <Box marginTop={1} flexDirection="column">
                   <Text color={tokens.fg.secondary}>
                     오늘 누적 ({status.todayKstDate}):{' '}
                     <Text bold color={tokens.accent.primary}>
-                      {formatDurationHms(status.todayTotalSeconds)}
+                      {formatDurationHms(displayedTodayTotalSeconds)}
                     </Text>
                   </Text>
                   <ProgressGauge
@@ -250,7 +394,7 @@ export function FocusScreen({
                   </Box>
                 ) : null}
                 <Box marginTop={1}>
-                  <Text color={tokens.fg.muted}>
+                  <Text color={tokens.fg.muted} wrap="truncate-end">
                     목표 시간 없음 {GLYPHS.dot} 세션 종료 시 마지막 확인 시각까지 자동 저장
                   </Text>
                 </Box>
@@ -261,19 +405,41 @@ export function FocusScreen({
           {tab === 'history' ? (
             isGuest || !history ? (
               <EmptyState tokens={tokens} title="본인 로그인 계정만 상세 집중 기록을 조회할 수 있어요." />
-            ) : history.sessions.length === 0 ? (
-              <EmptyState tokens={tokens} title="기록된 집중 구간이 아직 없어요." hint="[1] 탭에서 s 또는 Enter로 집중을 시작하세요." />
+            ) : historyItems.length === 0 ? (
+              <EmptyState
+                tokens={tokens}
+                title="기록된 집중 구간이 아직 없어요."
+                hint="[1] 탭에서 s 또는 Enter로 집중을 시작하세요."
+              />
             ) : (
-              <Box flexDirection="column">
-                {history.sessions.slice(0, bodyHeight).map((item) => (
-                  <Text key={item.id} color={tokens.fg.primary} wrap="truncate-end">
-                    {GLYPHS.dot} {item.startedAt} ~ {item.endedAt ?? '진행 중'}{' '}
-                    <Text color={tokens.accent.primary}>
-                      ({item.countedSeconds !== null ? formatDurationHms(item.countedSeconds) : '측정 중'})
-                    </Text>
-                  </Text>
-                ))}
-              </Box>
+              <ClickableBox
+                flexDirection="column"
+                width={rowWidth}
+                onWheel={dir => {
+                  setHistoryCursor(prev =>
+                    Math.max(0, Math.min(historyItems.length - 1, prev + dir)),
+                  );
+                }}
+              >
+                {historyItems.slice(historyWindow.start, historyWindow.end).map((item, idx) => {
+                  const actualIdx = historyWindow.start + idx;
+                  const durationLabel =
+                    item.countedSeconds !== null
+                      ? formatDurationHms(item.countedSeconds)
+                      : `${formatDurationHms(displayedElapsedSeconds)} (측정 중)`;
+                  return (
+                    <ListRow
+                      key={item.id}
+                      tokens={tokens}
+                      selected={actualIdx === historyCursor}
+                      primary={formatKstInterval(item.startedAt, item.endedAt)}
+                      right={durationLabel}
+                      width={rowWidth}
+                      onClick={() => setHistoryCursor(actualIdx)}
+                    />
+                  );
+                })}
+              </ClickableBox>
             )
           ) : null}
 
@@ -281,37 +447,58 @@ export function FocusScreen({
             ranking.length === 0 ? (
               <EmptyState tokens={tokens} title="오늘 등록된 집중 랭킹이 아직 없어요." />
             ) : (
-              <Box flexDirection="column">
-                {ranking.slice(0, bodyHeight).map((entry, index) => (
-                  <Text
-                    key={`${entry.rank}-${entry.nickname}-${index}`}
-                    color={entry.rank <= 3 ? tokens.accent.primary : tokens.fg.primary}
-                    bold={entry.rank === 1}
-                    wrap="truncate-end"
-                  >
-                    {entry.rank <= 3 ? GLYPHS.pin : ' '} #{entry.rank} @{entry.nickname} —{' '}
-                    {formatDurationHms(entry.totalSeconds)}
-                  </Text>
-                ))}
-              </Box>
+              <ClickableBox
+                flexDirection="column"
+                width={rowWidth}
+                onWheel={dir => {
+                  setRankingCursor(prev => Math.max(0, Math.min(ranking.length - 1, prev + dir)));
+                }}
+              >
+                {ranking.slice(rankingWindow.start, rankingWindow.end).map((entry, idx) => {
+                  const actualIdx = rankingWindow.start + idx;
+                  const isMe = actor.nickname !== null && actor.nickname === entry.nickname;
+                  const badge = entry.rank <= 3 ? GLYPHS.pin : ' ';
+                  return (
+                    <ListRow
+                      key={`${entry.rank}-${entry.nickname}-${actualIdx}`}
+                      tokens={tokens}
+                      selected={actualIdx === rankingCursor}
+                      primary={`${badge} #${entry.rank} @${entry.nickname}${isMe ? ' (나)' : ''}`}
+                      right={formatDurationHms(entry.totalSeconds)}
+                      width={rowWidth}
+                      onClick={() => setRankingCursor(actualIdx)}
+                    />
+                  );
+                })}
+              </ClickableBox>
             )
           ) : null}
         </Box>
 
-        <Box flexDirection="row" gap={1}>
+        <Box flexDirection="row" gap={1} overflow="hidden">
           {tab === 'status' && !isGuest ? (
             <ActionButton
               tokens={tokens}
               shortcut="s"
               label={status?.activeSession ? '집중 중단' : '집중 시작'}
               active
+              tone={status?.activeSession ? 'danger' : 'accent'}
               onClick={toggleFocus}
             />
           ) : null}
+          <ActionButton tokens={tokens} shortcut="Tab/1-3" label="탭" onClick={() => cycleTab(false)} />
+          <ActionButton tokens={tokens} shortcut="r" label="갱신" onClick={handleManualRefresh} />
           {onBack ? <ActionButton tokens={tokens} shortcut="Esc" label="복귀" onClick={onBack} /> : null}
+          {((tab === 'history' && historyItems.length > 0) || (tab === 'ranking' && ranking.length > 0)) ? (
+            <Box marginLeft={1} flexShrink={1}>
+              <Text color={tokens.ink.ink4} wrap="truncate-end">
+                ↑↓/jk 스크롤
+              </Text>
+            </Box>
+          ) : null}
         </Box>
       </Panel>
-      {notice ? <NoticeBanner tokens={tokens} tone="warning" message={notice} /> : null}
+      {notice ? <NoticeBanner tokens={tokens} tone={notice.tone} message={notice.message} /> : null}
     </Box>
   );
 }
