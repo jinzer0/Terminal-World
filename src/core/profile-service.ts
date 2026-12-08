@@ -404,4 +404,34 @@ export class ProfileService {
       throw toServiceError(error);
     }
   }
+
+  getThemePreset(memberId: string): string | null {
+    try {
+      const row = this.worldDb.db
+        .prepare('SELECT theme_preset FROM tui_preferences WHERE member_id = ?')
+        .get(memberId) as { theme_preset: string } | undefined;
+      return row?.theme_preset ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  setThemePreset(memberId: string, presetId: string): void {
+    try {
+      const nowIso = this.clock.now().toISOString();
+      this.worldDb.transaction(() => {
+        this.worldDb.db
+          .prepare(`
+            INSERT INTO tui_preferences (member_id, theme_preset, updated_at)
+            VALUES (?, ?, ?)
+            ON CONFLICT(member_id) DO UPDATE SET
+              theme_preset = excluded.theme_preset,
+              updated_at = excluded.updated_at
+          `)
+          .run(memberId, presetId, nowIso);
+      });
+    } catch (error) {
+      throw toServiceError(error);
+    }
+  }
 }

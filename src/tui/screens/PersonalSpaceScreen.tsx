@@ -766,7 +766,7 @@ export function PersonalSpaceScreen({
           ? `보관 방명록 ${GLYPHS.dot} ${ARCHIVED_SPACE_LABEL}`
           : `@${detail?.member.nickname ?? '...'}의 개인 공간`
       }
-      subtitle={isArchived ? '읽기 전용 · 새 글 불가' : THEME_LABELS[tokens.id]}
+      subtitle={isArchived ? '읽기 전용 · 새 글 불가' : tokens.label}
       rightMeta="Esc 월드 복귀"
       focused
       width={width}

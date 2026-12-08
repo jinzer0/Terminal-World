@@ -134,7 +134,7 @@ export function WorkbenchShell({
   }
   const presenceSummary = presenceParts.join('  ');
 
-  const leftHud = `${GLYPHS.diamond} TERMINAL WORLD  ${GLYPHS.dot}  ${hud.viewBadge}`;
+  const leftHud = `${GLYPHS.diamond} TERMINAL WORLD  /  ${hud.viewBadge}`;
   const rightHudParts = [
     presenceSummary,
     !hud.focusTimerNode && hud.focusTimerText ? `${GLYPHS.timer} ${hud.focusTimerText}` : '',

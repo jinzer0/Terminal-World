@@ -403,6 +403,17 @@ CREATE TABLE IF NOT EXISTS issue_explanations (
 );
 `,
   },
+  {
+    version: 2,
+    name: '002_tui_preferences',
+    sql: `
+CREATE TABLE IF NOT EXISTS tui_preferences (
+  member_id TEXT PRIMARY KEY REFERENCES members(id) ON DELETE CASCADE,
+  theme_preset TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+`,
+  },
 ];
 
 export function applyMigrations(db: DatabaseSync): void {
