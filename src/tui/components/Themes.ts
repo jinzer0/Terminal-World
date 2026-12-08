@@ -26,7 +26,7 @@ export const THEME_LABELS: Record<ServiceTheme, string> = DESIGN_THEME_LABELS;
 function buildPalette(theme: ServiceTheme): ThemePalette {
   const t = resolveDesignTokens(theme);
   return {
-    id: t.id,
+    id: t.baseTheme,
     label: t.label,
     background: t.bg.base ?? '',
     panel: t.bg.surface ?? '',

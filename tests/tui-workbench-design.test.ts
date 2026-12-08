@@ -22,8 +22,9 @@ import {
   sanitizeDisplayText,
   sliceByWidth,
   truncateByWidth,
+  TUI_THEME_ORDER,
 } from '../src/tui/design/tokens.js';
-import { computeScrollWindow } from '../src/tui/design/primitives.js';
+import { computeScrollWindow, renderBigDigitLines } from '../src/tui/design/primitives.js';
 import { computeStageDimensions } from '../src/tui/design/WorkbenchShell.js';
 import { WorldApp } from '../src/tui/WorldApp.js';
 import { createTerminalInput } from '../src/ui/terminal-input.js';
@@ -85,6 +86,33 @@ test('design tokens respect NO_COLOR, sanitize escapes, and truncate graphemes b
   assert.equal(win.hasAbove, true);
   assert.equal(win.hasBelow, true);
   assert.match(win.positionLabel, /11\/20/);
+
+  // All 16 modern + classic theme presets resolve cleanly
+  assert.equal(TUI_THEME_ORDER.length, 16);
+  for (const id of [
+    'catppuccin-mocha',
+    'catppuccin-latte',
+    'gruvbox-dark',
+    'github-dark',
+    'oled-dark',
+    'oled-white',
+    'tokyo-night',
+    'tokyo-light',
+    'nord-dark',
+    'nord-light',
+    'rose-pine-dark',
+    'rose-pine-light',
+  ] as const) {
+    const resolved = resolveDesignTokens(id, { noColor: false });
+    assert.equal(resolved.id, id);
+    assert.equal(resolved.swatches.length, 3);
+    assert.ok(resolved.accent.primary);
+    assert.ok(resolved.surface.canvas);
+  }
+
+  const big = renderBigDigitLines('01:42:18');
+  assert.equal(big.length, 3);
+  assert.ok(big.every(line => line.length > 10));
 
   const mono = resolveDesignTokens('dark', { noColor: true });
   assert.equal(mono.noColor, true);
@@ -178,7 +206,7 @@ test('Persistent Workbench renders SPACES rail, INSPECTOR, Ctrl+K palette, and 1
     assert.match(initialOut, /SPACES/);
     assert.match(initialOut, /INSPECTOR/);
     assert.match(initialOut, /공간 카드/);
-    assert.match(initialOut, /╭/); // rounded card corners
+    assert.match(initialOut, /▎/); // modern borderless accent bar on selected tile
     assert.match(initialOut, /@워크벤치/);
 
     // Press Ctrl+K -> Command Palette opens

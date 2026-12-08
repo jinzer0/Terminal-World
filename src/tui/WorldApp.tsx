@@ -27,17 +27,24 @@ import {
   ListRow,
   ModalFrame,
   Panel,
+  PillTag,
   SpaceCard,
   StatusBadge,
   type KeyHint,
 } from './design/primitives.js';
 import {
+  getBaseServiceTheme,
+  getThemeSwatches,
   GLYPHS,
+  isTuiThemeId,
   resolveBreakpoint,
   resolveDesignTokens,
-  THEME_LABELS,
   truncateByWidth,
+  TUI_THEME_DESCRIPTIONS,
+  TUI_THEME_LABELS,
+  TUI_THEME_ORDER,
   type SemanticTokens,
+  type TuiThemeId,
 } from './design/tokens.js';
 import {
   computeStageDimensions,
@@ -211,18 +218,21 @@ export function WorldApp({
   const [helpVisible, setHelpVisible] = useState(false);
   const [logoutConfirmOpen, setLogoutConfirmOpen] = useState(false);
   const [pendingReport, setPendingReport] = useState<ReportTargetRequest | null>(null);
-  const [themeOverride, setThemeOverride] = useState<ServiceTheme | null>(null);
+  const [themeOverride, setThemeOverride] = useState<TuiThemeId | null>(null);
+  const [previewTheme, setPreviewTheme] = useState<TuiThemeId | null>(null);
   const [themeTick, setThemeTick] = useState(0);
   const [statusNotice, setStatusNotice] = useState<{
     tone: 'success' | 'warning' | 'error' | 'info';
     message: string;
   } | null>(null);
 
-  const activeTheme: ServiceTheme = useMemo(() => {
+  const savedTheme: TuiThemeId = useMemo(() => {
     void themeTick;
     if (themeOverride) return themeOverride;
     if (viewer && !viewer.isGuest && viewer.memberId) {
       try {
+        const preset = profileService.getThemePreset(viewer.memberId);
+        if (isTuiThemeId(preset)) return preset;
         return profileService.getPersonalSpace(viewer.memberId).colorTheme;
       } catch {
         // Fallback to prop theme
@@ -231,15 +241,20 @@ export function WorldApp({
     return theme;
   }, [profileService, theme, themeOverride, themeTick, viewer, screen]);
 
-  const applyTheme = (nextTheme: ServiceTheme) => {
+  const activeTheme: TuiThemeId = previewTheme ?? savedTheme;
+
+  const applyTheme = (nextTheme: TuiThemeId) => {
+    setPreviewTheme(null);
+    const baseTheme = getBaseServiceTheme(nextTheme);
     if (viewer && !viewer.isGuest && viewer.memberId) {
       try {
-        profileService.updateProfile(viewer.memberId, { colorTheme: nextTheme });
+        profileService.updateProfile(viewer.memberId, { colorTheme: baseTheme });
+        profileService.setThemePreset(viewer.memberId, nextTheme);
         setThemeOverride(null);
         setThemeTick(t => t + 1);
         setStatusNotice({
           tone: 'success',
-          message: `테마가 '${THEME_LABELS[nextTheme]}'로 저장되었습니다.`,
+          message: `테마가 '${TUI_THEME_LABELS[nextTheme]}'로 저장되었습니다.`,
         });
         return;
       } catch (err) {
@@ -250,8 +265,14 @@ export function WorldApp({
     setThemeOverride(nextTheme);
     setStatusNotice({
       tone: 'info',
-      message: `게스트 세션 테마를 '${THEME_LABELS[nextTheme]}'로 변경했습니다 (로그인 시 영구 저장).`,
+      message: `세션 테마를 '${TUI_THEME_LABELS[nextTheme]}'로 변경했습니다 (로그인 시 영구 저장).`,
     });
+  };
+
+  const cycleTheme = () => {
+    const idx = TUI_THEME_ORDER.indexOf(savedTheme);
+    const next = TUI_THEME_ORDER[(idx + 1 + TUI_THEME_ORDER.length) % TUI_THEME_ORDER.length]!;
+    applyTheme(next);
   };
 
   const tokens = useMemo(() => resolveDesignTokens(activeTheme), [activeTheme]);
@@ -771,34 +792,14 @@ export function WorldApp({
         category: '보기',
         onSelect: () => setInspectorVisible(prev => !prev),
       },
-      {
-        id: 'theme:dark',
-        label: '테마: 다크 (Warm Charcoal & Copper)',
-        description: '차콜 바탕 + 구리/테라코타 포인트 (자동 저장)',
+      ...TUI_THEME_ORDER.map(themeId => ({
+        id: `theme:${themeId}`,
+        label: `테마: ${TUI_THEME_LABELS[themeId]}`,
+        description: TUI_THEME_DESCRIPTIONS[themeId],
         category: '테마',
-        onSelect: () => applyTheme('dark'),
-      },
-      {
-        id: 'theme:light',
-        label: '테마: 라이트 (Archival Paper & Sienna)',
-        description: '웜 페이퍼 바탕 + 번트 시에나 잉크 (자동 저장)',
-        category: '테마',
-        onSelect: () => applyTheme('light'),
-      },
-      {
-        id: 'theme:green',
-        label: '테마: 그린 (P1 Phosphor CRT)',
-        description: '정제된 클래식 그린 포스포 CRT (자동 저장)',
-        category: '테마',
-        onSelect: () => applyTheme('green'),
-      },
-      {
-        id: 'theme:amber',
-        label: '테마: 앰버 (P3 Amber CRT)',
-        description: '정제된 클래식 앰버 포스포 CRT (자동 저장)',
-        category: '테마',
-        onSelect: () => applyTheme('amber'),
-      },
+        swatches: getThemeSwatches(themeId),
+        onSelect: () => applyTheme(themeId),
+      })),
       {
         id: 'nav:archived',
         label: '탈퇴한 사용자의 공간 (보관 방명록)',
@@ -902,6 +903,11 @@ export function WorldApp({
 
       if (input === 'm' || input === 'M') {
         setViewMode(prev => (prev === 'cards' ? 'list' : 'cards'));
+        return;
+      }
+
+      if (input === 't' || input === 'T') {
+        cycleTheme();
         return;
       }
 
@@ -1098,6 +1104,9 @@ export function WorldApp({
         width={columns}
         height={rows}
         tokens={tokens}
+        onlineCount={effectiveOnlineSummary?.onlineCount ?? 0}
+        focusCount={activeFocusSummary ? 1 : 0}
+        onCycleTheme={cycleTheme}
         onAuthenticated={member => {
           setViewer({
             isGuest: false,
@@ -1148,6 +1157,7 @@ export function WorldApp({
             guestbookService={guestbookService}
             viewer={viewer}
             mode="archived"
+            theme={activeTheme}
             width={stageDims.stageWidth}
             height={stageDims.stageHeight}
             active={subscreenActive}
@@ -1164,6 +1174,7 @@ export function WorldApp({
             viewer={viewer}
             spaceIdentifier={screen.spaceId}
             mode="space"
+            theme={activeTheme}
             width={stageDims.stageWidth}
             height={stageDims.stageHeight}
             active={subscreenActive}
@@ -1417,8 +1428,13 @@ export function WorldApp({
     const innerWidth = Math.max(24, stageDims.stageWidth - 4);
 
     if (viewMode === 'cards') {
-      const cardHeight = 6;
-      const visibleCardRows = Math.max(1, Math.floor((stageDims.stageHeight - 4) / cardHeight));
+      const cardHeight = 5;
+      const showLivePulse = stageDims.stageHeight >= 22;
+      const pulseReserve = showLivePulse ? 4 : 0;
+      const visibleCardRows = Math.max(
+        1,
+        Math.floor((stageDims.stageHeight - 5 - pulseReserve) / (cardHeight + 1)),
+      );
       const totalRows = Math.ceil(menuItems.length / gridCols);
       const currentRow = Math.floor(cursor / gridCols);
       const startRow = Math.max(
@@ -1439,6 +1455,24 @@ export function WorldApp({
         rowsToRender.push(rowSlice);
       }
 
+      const latestNotice = (() => {
+        if (!noticeService) return null;
+        try {
+          return noticeService.listNotices({ includeEnded: false, limit: 1 }).items[0] ?? null;
+        } catch {
+          return null;
+        }
+      })();
+      const latestChat = (() => {
+        if (!chatService) return null;
+        try {
+          const msgs = chatService.listRecentMessages({ limit: 1 });
+          return msgs[msgs.length - 1] ?? null;
+        } catch {
+          return null;
+        }
+      })();
+
       return (
         <ClickableBox
           onWheel={dir => {
@@ -1452,18 +1486,26 @@ export function WorldApp({
           paddingY={1}
           overflow="hidden"
         >
-          {/* Editorial Stage Header + Clickable Mode Buttons */}
-          <Box justifyContent="space-between" marginBottom={1}>
-            <Box>
-              <Text bold color={!railFocused ? tokens.accent.primary : tokens.ink.ink2}>
-                {!railFocused ? `${GLYPHS.accentBar} ` : '  '}공간 카드 메뉴
+          {/* OpenCode-style Quick Command Trigger Bar */}
+          <Box justifyContent="space-between" marginBottom={1} gap={1}>
+            <ClickableBox
+              onClick={() => setPaletteOpen(true)}
+              flexDirection="row"
+              justifyContent="space-between"
+              flexGrow={1}
+              backgroundColor={tokens.noColor ? undefined : tokens.surface.card}
+              paddingX={1}
+              overflow="hidden"
+            >
+              <Text color={tokens.ink.ink3} wrap="truncate-end">
+                <Text bold color={tokens.accent.primary}>
+                  {GLYPHS.accentBar} {GLYPHS.pointer}{' '}
+                </Text>
+                공간 이동, 테마 변경(16종), 유저 검색...
               </Text>
-              <Text color={tokens.ink.ink4}>
-                {' '}
-                {GLYPHS.dot} 클릭 또는 방향키로 선택 ({cursor + 1}/{menuItems.length})
-              </Text>
-            </Box>
-            <Box flexDirection="row" gap={1}>
+              <PillTag tokens={tokens} tone="accent" label="Ctrl+K" />
+            </ClickableBox>
+            <Box flexDirection="row" gap={1} flexShrink={0}>
               <ActionButton
                 tokens={tokens}
                 label="카드"
@@ -1475,23 +1517,18 @@ export function WorldApp({
                 label="목록"
                 onClick={() => setViewMode('list')}
               />
-              <ActionButton
-                tokens={tokens}
-                shortcut="Ctrl+K"
-                label="팔레트"
-                onClick={() => setPaletteOpen(true)}
-              />
             </Box>
           </Box>
 
-          {/* Rounded Card Grid */}
-          <Box flexDirection="column" flexGrow={1} overflow="hidden">
+          {/* Borderless Elevated Space Tile Grid */}
+          <Box flexDirection="column" flexGrow={1} gap={1} overflow="hidden">
             {rowsToRender.map((rowItems, rowIdx) => (
               <Box key={startRow + rowIdx} flexDirection="row" gap={1}>
                 {rowItems.map(({ item, index }) => (
                   <SpaceCard
                     key={item.id}
                     tokens={tokens}
+                    variant="flat"
                     shortcut={item.shortcut}
                     title={item.title}
                     subtitle={item.subtitle}
@@ -1501,6 +1538,7 @@ export function WorldApp({
                     width={cardWidth}
                     height={cardHeight}
                     onClick={() => {
+                      setRailFocused(false);
                       setCursor(index);
                       enterTarget(item.target);
                     }}
@@ -1509,6 +1547,36 @@ export function WorldApp({
               </Box>
             ))}
           </Box>
+
+          {/* Live Pulse Strip */}
+          {showLivePulse ? (
+            <Box
+              flexDirection="column"
+              backgroundColor={tokens.noColor ? undefined : tokens.surface.rail}
+              paddingX={1}
+              marginTop={1}
+              overflow="hidden"
+            >
+              <Text color={tokens.ink.ink4} bold>
+                {GLYPHS.accentBar} LIVE PULSE
+              </Text>
+              <Text color={tokens.ink.ink2} wrap="truncate-end">
+                <Text color={tokens.accent.secondary}>{GLYPHS.pin} 공지 </Text>
+                {latestNotice
+                  ? truncateByWidth(latestNotice.title, Math.max(16, innerWidth - 12))
+                  : '등록된 공지사항이 없습니다 (1 로비)'}
+              </Text>
+              <Text color={tokens.ink.ink2} wrap="truncate-end">
+                <Text color={tokens.status.success}>{GLYPHS.online} 채팅 </Text>
+                {latestChat
+                  ? truncateByWidth(
+                      `@${latestChat.authorNickname}: ${latestChat.body}`,
+                      Math.max(16, innerWidth - 12),
+                    )
+                  : 'RoofTop에서 실시간 대화를 시작해 보세요 (4 RoofTop)'}
+              </Text>
+            </Box>
+          ) : null}
         </ClickableBox>
       );
     }
@@ -1702,7 +1770,20 @@ export function WorldApp({
       commands={paletteCommands}
       width={columns}
       height={rows}
-      onClose={() => setPaletteOpen(false)}
+      onHighlight={cmd => {
+        if (cmd?.id.startsWith('theme:')) {
+          const candidate = cmd.id.slice('theme:'.length);
+          if (isTuiThemeId(candidate)) {
+            setPreviewTheme(candidate);
+            return;
+          }
+        }
+        setPreviewTheme(null);
+      }}
+      onClose={() => {
+        setPreviewTheme(null);
+        setPaletteOpen(false);
+      }}
     />
   ) : helpVisible ? (
     <ModalFrame

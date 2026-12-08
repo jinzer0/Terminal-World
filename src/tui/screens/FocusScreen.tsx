@@ -9,15 +9,16 @@ import type {
 } from '../../core/focus-service.js';
 import { toServiceError } from '../../core/errors.js';
 import type { RealtimeHub } from '../../core/realtime-hub.js';
-import type { ServiceTheme } from '../../service/validation.js';
 import {
   ActionButton,
+  BigDigits,
   computeScrollWindow,
   Divider,
   EmptyState,
   ListRow,
   NoticeBanner,
   Panel,
+  PillButton,
   ProgressGauge,
   renderSparkline,
   StatusBadge,
@@ -25,7 +26,14 @@ import {
   type TabBarItem,
 } from '../design/primitives.js';
 import { ClickableBox } from '../design/pointer.js';
-import { GLYPHS, LAYOUT, resolveDesignTokens } from '../design/tokens.js';
+import {
+  displayWidth,
+  GLYPHS,
+  LAYOUT,
+  resolveDesignTokens,
+  truncateByWidth,
+  type TuiThemeId,
+} from '../design/tokens.js';
 
 export type FocusTab = 'status' | 'history' | 'ranking';
 
@@ -40,7 +48,7 @@ export interface FocusScreenProps {
   focusService: FocusService;
   hub?: RealtimeHub;
   actor: FocusActor;
-  theme?: ServiceTheme;
+  theme?: TuiThemeId;
   width?: number;
   height?: number;
   active?: boolean;
@@ -57,6 +65,13 @@ const FOCUS_TABS: readonly TabBarItem[] = [
   { id: 'history', shortcut: '2', label: '내 집중 기록', compactLabel: '기록' },
   { id: 'ranking', shortcut: '3', label: '일별 랭킹', compactLabel: '랭킹' },
 ];
+
+function renderMiniBar(seconds: number, maxSeconds: number, barWidth: number): string {
+  if (barWidth <= 0) return '';
+  const ratio = maxSeconds > 0 ? Math.max(0, Math.min(1, seconds / maxSeconds)) : 0;
+  const filled = seconds > 0 ? Math.max(1, Math.round(ratio * barWidth)) : 0;
+  return `${'█'.repeat(filled)}${'░'.repeat(Math.max(0, barWidth - filled))}`;
+}
 
 export function formatDurationHms(totalSeconds: number): string {
   const safe = Math.max(0, Math.floor(totalSeconds));
@@ -319,8 +334,17 @@ export function FocusScreen({
     .reverse()
     .map(s => s.countedSeconds ?? 0);
   const dailyVisualRatio = status ? Math.min(1, displayedTodayTotalSeconds / (4 * 3600)) : 0;
+  const maxRankingSeconds = useMemo(
+    () => Math.max(1, ...ranking.map(entry => entry.totalSeconds)),
+    [ranking],
+  );
 
   const rowWidth = Math.min(LAYOUT.maxReadingWidth, Math.max(24, width - 4));
+  const isRunning = Boolean(status?.activeSession);
+  const useBigDigits = height >= 26 && width >= 56;
+  const heroDisplaySeconds = isRunning ? displayedElapsedSeconds : displayedTodayTotalSeconds;
+  const gaugeWidth = Math.min(36, Math.max(12, rowWidth - 18));
+  const rankingBarWidth = rowWidth >= 52 ? 8 : rowWidth >= 40 ? 5 : 0;
   const historyWindow = computeScrollWindow(historyItems.length, historyCursor, bodyHeight);
   const rankingWindow = computeScrollWindow(ranking.length, rankingCursor, bodyHeight);
 
@@ -358,46 +382,119 @@ export function FocusScreen({
                 title="게스트는 집중 추적을 사용할 수 없어요."
                 hint="[3] 일별 랭킹 탭에서 공개 랭킹을 확인할 수 있습니다."
               />
-            ) : (
-              <Box flexDirection="column">
-                <Box gap={2}>
+            ) : useBigDigits ? (
+              <Box
+                flexDirection="column"
+                alignItems="center"
+                justifyContent="center"
+                width={rowWidth}
+                height={bodyHeight}
+                overflow="hidden"
+              >
+                <Text color={tokens.ink.ink3} wrap="truncate-end">
+                  {isRunning
+                    ? `${GLYPHS.timer} 집중 중 · 현재 세션`
+                    : `${GLYPHS.timer} 오늘 누적 집중 (${status.todayKstDate})`}
+                </Text>
+                <BigDigits
+                  tokens={tokens}
+                  text={formatDurationHms(heroDisplaySeconds)}
+                  tone={isRunning ? 'accent' : 'primary'}
+                />
+                <Box marginTop={1} gap={2} overflow="hidden">
                   <StatusBadge
                     tokens={tokens}
-                    tone={status.activeSession ? 'success' : 'muted'}
-                    label={status.activeSession ? '집중 중' : '대기 중'}
-                    glyph={status.activeSession ? GLYPHS.online : GLYPHS.offline}
+                    tone={isRunning ? 'success' : 'muted'}
+                    label={isRunning ? '세션 진행 중' : '대기 중'}
+                    glyph={isRunning ? GLYPHS.online : GLYPHS.offline}
                   />
-                  <Text bold color={tokens.fg.primary}>
-                    {GLYPHS.timer} 현재 구간: {formatDurationHms(displayedElapsedSeconds)}
-                  </Text>
-                </Box>
-                <Box marginTop={1} flexDirection="column">
-                  <Text color={tokens.fg.secondary}>
-                    오늘 누적 ({status.todayKstDate}):{' '}
-                    <Text bold color={tokens.accent.primary}>
-                      {formatDurationHms(displayedTodayTotalSeconds)}
+                  {isRunning ? (
+                    <Text color={tokens.ink.ink2} wrap="truncate-end">
+                      오늘 누적 {formatDurationHms(displayedTodayTotalSeconds)}
                     </Text>
-                  </Text>
+                  ) : null}
+                </Box>
+                <Box marginTop={0} overflow="hidden">
                   <ProgressGauge
                     tokens={tokens}
                     ratio={dailyVisualRatio}
-                    width={Math.min(28, Math.max(12, width - 26))}
+                    width={gaugeWidth}
                     label="(4h 기준)"
-                    tone={status.activeSession ? 'success' : 'accent'}
+                    tone={isRunning ? 'success' : 'accent'}
                   />
                 </Box>
-                {recentDurations.length > 0 ? (
-                  <Box marginTop={1}>
-                    <Text color={tokens.fg.muted}>
-                      최근 세션 추이: <Text color={tokens.accent.secondary}>{renderSparkline(recentDurations)}</Text>
+                <Box marginTop={1}>
+                  <PillButton
+                    tokens={tokens}
+                    primary
+                    label={isRunning ? 's 집중 종료' : 's 집중 시작'}
+                    onClick={toggleFocus}
+                  />
+                </Box>
+                {recentDurations.length > 0 && bodyHeight >= 14 ? (
+                  <Box marginTop={1} overflow="hidden">
+                    <Text color={tokens.ink.ink3} wrap="truncate-end">
+                      최근 세션 추이{' '}
+                      <Text color={tokens.accent.secondary}>{renderSparkline(recentDurations)}</Text>
                     </Text>
                   </Box>
                 ) : null}
-                <Box marginTop={1}>
-                  <Text color={tokens.fg.muted} wrap="truncate-end">
-                    목표 시간 없음 {GLYPHS.dot} 세션 종료 시 마지막 확인 시각까지 자동 저장
+                {bodyHeight >= 16 ? (
+                  <Box marginTop={1} overflow="hidden">
+                    <Text color={tokens.ink.ink4} wrap="truncate-end">
+                      목표 시간 없음 {GLYPHS.dot} 세션 종료 시 마지막 확인 시각까지 자동 저장
+                    </Text>
+                  </Box>
+                ) : null}
+              </Box>
+            ) : (
+              <Box flexDirection="column" width={rowWidth} overflow="hidden">
+                <Box gap={2} overflow="hidden">
+                  <StatusBadge
+                    tokens={tokens}
+                    tone={isRunning ? 'success' : 'muted'}
+                    label={isRunning ? '집중 중' : '대기 중'}
+                    glyph={isRunning ? GLYPHS.online : GLYPHS.offline}
+                  />
+                  <Text
+                    bold
+                    color={isRunning ? tokens.accent.primary : tokens.fg.primary}
+                    wrap="truncate-end"
+                  >
+                    {GLYPHS.timer} {formatDurationHms(displayedElapsedSeconds)} {GLYPHS.dot} 오늘{' '}
+                    {formatDurationHms(displayedTodayTotalSeconds)}
                   </Text>
                 </Box>
+                <Box marginTop={1} overflow="hidden">
+                  <ProgressGauge
+                    tokens={tokens}
+                    ratio={dailyVisualRatio}
+                    width={gaugeWidth}
+                    label="(4h 기준)"
+                    tone={isRunning ? 'success' : 'accent'}
+                  />
+                </Box>
+                <Box marginTop={1} flexDirection="row" gap={2} overflow="hidden">
+                  <PillButton
+                    tokens={tokens}
+                    primary
+                    label={isRunning ? 's 집중 종료' : 's 집중 시작'}
+                    onClick={toggleFocus}
+                  />
+                  {recentDurations.length > 0 ? (
+                    <Text color={tokens.ink.ink3} wrap="truncate-end">
+                      추이{' '}
+                      <Text color={tokens.accent.secondary}>{renderSparkline(recentDurations)}</Text>
+                    </Text>
+                  ) : null}
+                </Box>
+                {bodyHeight >= 8 ? (
+                  <Box marginTop={1} overflow="hidden">
+                    <Text color={tokens.ink.ink4} wrap="truncate-end">
+                      목표 시간 없음 {GLYPHS.dot} 세션 종료 시 마지막 확인 시각까지 자동 저장
+                    </Text>
+                  </Box>
+                ) : null}
               </Box>
             )
           ) : null}
@@ -456,18 +553,67 @@ export function FocusScreen({
               >
                 {ranking.slice(rankingWindow.start, rankingWindow.end).map((entry, idx) => {
                   const actualIdx = rankingWindow.start + idx;
+                  const selected = actualIdx === rankingCursor;
                   const isMe = actor.nickname !== null && actor.nickname === entry.nickname;
                   const badge = entry.rank <= 3 ? GLYPHS.pin : ' ';
+                  const durationLabel = formatDurationHms(entry.totalSeconds);
+                  const miniBar = renderMiniBar(
+                    entry.totalSeconds,
+                    maxRankingSeconds,
+                    rankingBarWidth,
+                  );
+                  const rightCols =
+                    displayWidth(durationLabel) +
+                    (miniBar ? displayWidth(miniBar) + 1 : 0) +
+                    2;
+                  const leftBudget = Math.max(10, rowWidth - rightCols - 2);
+                  const leftLabel = truncateByWidth(
+                    `${badge} #${entry.rank} @${entry.nickname}${isMe ? ' (나)' : ''}`,
+                    leftBudget,
+                  );
+
                   return (
-                    <ListRow
+                    <ClickableBox
                       key={`${entry.rank}-${entry.nickname}-${actualIdx}`}
-                      tokens={tokens}
-                      selected={actualIdx === rankingCursor}
-                      primary={`${badge} #${entry.rank} @${entry.nickname}${isMe ? ' (나)' : ''}`}
-                      right={formatDurationHms(entry.totalSeconds)}
+                      flexDirection="row"
+                      justifyContent="space-between"
                       width={rowWidth}
+                      backgroundColor={
+                        selected && !tokens.noColor ? tokens.surface.active : undefined
+                      }
+                      overflow="hidden"
                       onClick={() => setRankingCursor(actualIdx)}
-                    />
+                    >
+                      <Text
+                        bold={selected || isMe}
+                        inverse={selected && tokens.noColor}
+                        color={
+                          selected || isMe
+                            ? tokens.accent.primary
+                            : entry.rank <= 3
+                              ? tokens.ink.ink1
+                              : tokens.ink.ink2
+                        }
+                        wrap="truncate-end"
+                      >
+                        {selected ? `${GLYPHS.accentBar} ` : '  '}
+                        {leftLabel}
+                      </Text>
+                      <Box flexShrink={0} flexDirection="row">
+                        {miniBar ? (
+                          <Text
+                            color={selected ? tokens.accent.primary : tokens.accent.secondary}
+                          >
+                            {' '}
+                            {miniBar}
+                          </Text>
+                        ) : null}
+                        <Text color={selected ? tokens.ink.ink1 : tokens.ink.ink3}>
+                          {' '}
+                          {durationLabel}
+                        </Text>
+                      </Box>
+                    </ClickableBox>
                   );
                 })}
               </ClickableBox>
@@ -476,16 +622,6 @@ export function FocusScreen({
         </Box>
 
         <Box flexDirection="row" gap={1} overflow="hidden">
-          {tab === 'status' && !isGuest ? (
-            <ActionButton
-              tokens={tokens}
-              shortcut="s"
-              label={status?.activeSession ? '집중 중단' : '집중 시작'}
-              active
-              tone={status?.activeSession ? 'danger' : 'accent'}
-              onClick={toggleFocus}
-            />
-          ) : null}
           <ActionButton tokens={tokens} shortcut="Tab/1-3" label="탭" onClick={() => cycleTab(false)} />
           <ActionButton tokens={tokens} shortcut="r" label="갱신" onClick={handleManualRefresh} />
           {onBack ? <ActionButton tokens={tokens} shortcut="Esc" label="복귀" onClick={onBack} /> : null}

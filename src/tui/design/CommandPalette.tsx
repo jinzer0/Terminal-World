@@ -9,6 +9,7 @@ export interface PaletteCommand {
   description: string;
   shortcut?: string;
   category?: string;
+  swatches?: readonly [string, string, string];
   onSelect: () => void;
 }
 
@@ -17,6 +18,7 @@ export interface CommandPaletteProps {
   commands: readonly PaletteCommand[];
   width: number;
   height: number;
+  onHighlight?: (command: PaletteCommand | null) => void;
   onClose: () => void;
 }
 
@@ -25,6 +27,7 @@ export function CommandPalette({
   commands,
   width,
   height,
+  onHighlight,
   onClose,
 }: CommandPaletteProps) {
   const [query, setQuery] = useState('');
@@ -45,6 +48,10 @@ export function CommandPalette({
   useEffect(() => {
     setCursor(prev => Math.max(0, Math.min(prev, Math.max(0, filtered.length - 1))));
   }, [filtered.length]);
+
+  useEffect(() => {
+    onHighlight?.(filtered[cursor] ?? null);
+  }, [filtered, cursor, onHighlight]);
 
   useInput((input, key) => {
     if (key.escape || (key.ctrl && input === 'k')) {
@@ -107,11 +114,40 @@ export function CommandPalette({
       ) : (
         visible.map((cmd, idx) => {
           const actualIdx = win.start + idx;
+          const isSelected = actualIdx === cursor;
+          if (cmd.swatches && !tokens.noColor) {
+            return (
+              <Box
+                key={cmd.id}
+                flexDirection="row"
+                justifyContent="space-between"
+                backgroundColor={isSelected ? tokens.surface.active : undefined}
+              >
+                <ListRow
+                  tokens={tokens}
+                  selected={isSelected}
+                  primary={cmd.label}
+                  secondary={cmd.description}
+                  width={Math.max(20, modalWidth - 16)}
+                  zIndex={120}
+                  onClick={() => {
+                    onClose();
+                    cmd.onSelect();
+                  }}
+                />
+                <Box flexShrink={0} flexDirection="row" gap={1}>
+                  <Text color={cmd.swatches[0]}>██</Text>
+                  <Text color={cmd.swatches[1]}>██</Text>
+                  <Text color={cmd.swatches[2]}>██</Text>
+                </Box>
+              </Box>
+            );
+          }
           return (
             <ListRow
               key={cmd.id}
               tokens={tokens}
-              selected={actualIdx === cursor}
+              selected={isSelected}
               primary={cmd.label}
               secondary={cmd.description}
               right={cmd.shortcut ? `[${cmd.shortcut}]` : cmd.category}

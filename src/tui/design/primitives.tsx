@@ -105,13 +105,15 @@ export interface SpaceCardProps {
   description: string;
   badge?: string;
   selected: boolean;
+  variant?: 'flat' | 'rounded';
   width: number;
   height?: number;
   onClick?: () => void;
 }
 
 /**
- * Interactive Rounded Space Card (╭─╮ ╰─╯) supporting both keyboard selection and mouse click.
+ * Modern Borderless Surface-Elevation Space Tile (default 'flat') or optional 'rounded' card.
+ * Uses surface elevation (card -> active) + left accent bar (▎) on selection instead of heavy boxes.
  */
 export function SpaceCard({
   tokens,
@@ -121,23 +123,32 @@ export function SpaceCard({
   description,
   badge,
   selected,
+  variant = 'flat',
   width,
-  height = 6,
+  height = 5,
   onClick,
 }: SpaceCardProps) {
-  const innerWidth = Math.max(12, width - 4);
+  const isRounded = variant === 'rounded';
+  const innerWidth = Math.max(12, width - (isRounded ? 4 : 4));
+  const bgColor = isRounded
+    ? tokens.surface.canvas
+    : selected && !tokens.noColor
+      ? tokens.surface.active
+      : tokens.surface.card;
   const borderColor = selected ? tokens.border.active : tokens.border.inactive;
+  const lead = selected ? `${GLYPHS.accentBar} ` : '  ';
 
   return (
     <ClickableBox
       onClick={onClick}
-      borderStyle="round"
-      borderColor={borderColor}
-      borderBackgroundColor={tokens.surface.canvas}
-      backgroundColor={tokens.surface.canvas}
+      borderStyle={isRounded ? 'round' : undefined}
+      borderColor={isRounded ? borderColor : undefined}
+      borderBackgroundColor={isRounded ? tokens.surface.canvas : undefined}
+      backgroundColor={bgColor}
       width={width}
       height={height}
       paddingX={1}
+      paddingY={isRounded ? 0 : 0}
       justifyContent="space-between"
       overflow="hidden"
     >
@@ -148,8 +159,8 @@ export function SpaceCard({
           color={selected ? tokens.accent.primary : tokens.ink.ink1}
           wrap="truncate-end"
         >
-          {selected ? `${GLYPHS.pointer} ` : ''}
-          {shortcut ? `[${shortcut}] ` : ''}
+          {isRounded ? (selected ? `${GLYPHS.pointer} ` : '') : lead}
+          {shortcut ? `${shortcut} ` : ''}
           {truncateByWidth(
             title,
             Math.max(8, innerWidth - (badge ? displayWidth(badge) + 5 : 4)),
@@ -166,18 +177,20 @@ export function SpaceCard({
 
       <Box flexDirection="column" flexGrow={1} justifyContent="center">
         <Text color={selected ? tokens.ink.ink2 : tokens.ink.ink3} wrap="truncate-end">
-          {truncateByWidth(description, innerWidth)}
+          {isRounded ? '' : lead}
+          {truncateByWidth(description, Math.max(8, innerWidth - (isRounded ? 0 : 2)))}
         </Text>
         {subtitle ? (
           <Text color={tokens.ink.ink4} wrap="truncate-end">
-            {truncateByWidth(subtitle, innerWidth)}
+            {isRounded ? '' : lead}
+            {truncateByWidth(subtitle, Math.max(8, innerWidth - (isRounded ? 0 : 2)))}
           </Text>
         ) : null}
       </Box>
 
       <Box justifyContent="space-between">
         <Text color={selected ? tokens.accent.primary : tokens.ink.ink4} wrap="truncate-end">
-          {selected ? `${GLYPHS.accentBar} Enter / 클릭으로 입장` : '클릭 · Enter'}
+          {selected ? `${GLYPHS.accentBar} Enter 입장` : isRounded ? '클릭 · Enter' : '  Enter'}
         </Text>
       </Box>
     </ClickableBox>
@@ -792,6 +805,207 @@ export function SectionHeader({ tokens, title, meta }: SectionHeaderProps) {
           </Text>
         </Box>
       ) : null}
+    </Box>
+  );
+}
+
+export interface PillButtonProps {
+  tokens: SemanticTokens;
+  label: string;
+  shortcut?: string;
+  primary?: boolean;
+  focused?: boolean;
+  zIndex?: number;
+  onClick?: () => void;
+}
+
+/**
+ * Modern solid/ghost pill button inspired by OpenCode & Crush.
+ */
+export function PillButton({
+  tokens,
+  label,
+  shortcut,
+  primary = false,
+  focused = false,
+  zIndex = 0,
+  onClick,
+}: PillButtonProps) {
+  const isSolid = primary || focused;
+  const bgColor = tokens.noColor
+    ? undefined
+    : isSolid
+      ? tokens.accent.primary
+      : tokens.surface.card;
+  const fgColor = tokens.noColor
+    ? undefined
+    : isSolid
+      ? tokens.accent.foreground
+      : tokens.ink.ink2;
+
+  return (
+    <ClickableBox
+      zIndex={zIndex}
+      onClick={onClick}
+      flexDirection="row"
+      backgroundColor={bgColor}
+      paddingX={1}
+    >
+      <Text bold={isSolid} inverse={isSolid && tokens.noColor} color={fgColor}>
+        {focused ? `${GLYPHS.pointer} ` : ''}
+        {label}
+        {shortcut ? `  ${shortcut}` : ''}
+      </Text>
+    </ClickableBox>
+  );
+}
+
+export interface PillTagProps {
+  tokens: SemanticTokens;
+  label: string;
+  tone?: 'accent' | 'muted' | 'success' | 'warning' | 'error';
+}
+
+export function PillTag({ tokens, label, tone = 'muted' }: PillTagProps) {
+  const color =
+    tone === 'accent'
+      ? tokens.accent.primary
+      : tone === 'success'
+        ? tokens.status.success
+        : tone === 'warning'
+          ? tokens.status.warning
+          : tone === 'error'
+            ? tokens.status.error
+            : tokens.ink.ink2;
+
+  return (
+    <Box backgroundColor={tokens.noColor ? undefined : tokens.surface.active} paddingX={1}>
+      <Text color={color} bold={tone === 'accent'}>
+        {label}
+      </Text>
+    </Box>
+  );
+}
+
+export interface FlatFieldProps {
+  tokens: SemanticTokens;
+  label?: string;
+  value: string;
+  placeholder?: string;
+  rightHint?: string;
+  focused?: boolean;
+  width?: number;
+  onClick?: () => void;
+}
+
+/**
+ * Borderless surface-elevated input field with left accent focus bar (▎).
+ */
+export function FlatField({
+  tokens,
+  label,
+  value,
+  placeholder = '',
+  rightHint,
+  focused = false,
+  width,
+  onClick,
+}: FlatFieldProps) {
+  const bg = tokens.noColor
+    ? undefined
+    : focused
+      ? tokens.surface.active
+      : tokens.surface.card;
+  const innerBudget = width ? Math.max(8, width - (rightHint ? displayWidth(rightHint) + 6 : 5)) : undefined;
+  const shown = value || placeholder;
+  const clipped = innerBudget ? truncateByWidth(shown, innerBudget) : shown;
+
+  return (
+    <Box flexDirection="column" width={width}>
+      {label ? (
+        <Text color={focused ? tokens.accent.primary : tokens.ink.ink3} bold={focused}>
+          {label}
+        </Text>
+      ) : null}
+      <ClickableBox
+        onClick={onClick}
+        flexDirection="row"
+        justifyContent="space-between"
+        backgroundColor={bg}
+        paddingX={1}
+        overflow="hidden"
+      >
+        <Text color={value ? tokens.ink.ink1 : tokens.ink.ink4} wrap="truncate-end">
+          <Text color={focused ? tokens.accent.primary : tokens.ink.ink5} bold={focused}>
+            {focused ? `${GLYPHS.accentBar} ` : '  '}
+          </Text>
+          {clipped}
+          {focused ? <Text color={tokens.accent.primary}>█</Text> : null}
+        </Text>
+        {rightHint ? (
+          <Box flexShrink={0}>
+            <Text color={tokens.ink.ink4}> {rightHint}</Text>
+          </Box>
+        ) : null}
+      </ClickableBox>
+    </Box>
+  );
+}
+
+const BIG_DIGIT_GLYPHS: Record<string, readonly [string, string, string]> = {
+  '0': ['▄▀▀▄', '█  █', ' ▀▀ '],
+  '1': [' ▄█ ', '  █ ', ' ▄█▄'],
+  '2': ['▄▀▀▄', '  ▄▀', '█▄▄▄'],
+  '3': ['▄▀▀▄', '  ▀▄', '▀▄▄▀'],
+  '4': ['▄  ▄', '█▄▄█', '   █'],
+  '5': ['█▀▀▀', '▀▀▀▄', '▀▄▄▀'],
+  '6': ['▄▀▀▄', '█▄▄▄', '▀▄▄▀'],
+  '7': ['▀▀▀█', '  ▄▀', '  █ '],
+  '8': ['▄▀▀▄', '▄▀▀▄', '▀▄▄▀'],
+  '9': ['▄▀▀▄', '▀▄▄█', ' ▄▄▀'],
+  ':': [' ▄ ', '   ', ' ▀ '],
+};
+
+export function renderBigDigitLines(text: string): [string, string, string] {
+  const rows: [string[], string[], string[]] = [[], [], []];
+  for (const ch of text) {
+    const g = BIG_DIGIT_GLYPHS[ch] ?? ['   ', '   ', '   '];
+    rows[0].push(g[0]);
+    rows[1].push(g[1]);
+    rows[2].push(g[2]);
+  }
+  return [rows[0].join(' '), rows[1].join(' '), rows[2].join(' ')];
+}
+
+export function BigDigits({
+  tokens,
+  text,
+  tone = 'accent',
+}: {
+  tokens: SemanticTokens;
+  text: string;
+  tone?: 'accent' | 'primary' | 'success';
+}) {
+  const [r0, r1, r2] = renderBigDigitLines(text);
+  const color =
+    tone === 'success'
+      ? tokens.status.success
+      : tone === 'primary'
+        ? tokens.ink.ink1
+        : tokens.accent.primary;
+
+  return (
+    <Box
+      flexDirection="column"
+      alignItems="center"
+      backgroundColor={tokens.noColor ? undefined : tokens.surface.card}
+      paddingX={2}
+      paddingY={0}
+      overflow="hidden"
+    >
+      <Text bold color={color} wrap="truncate-end">{r0}</Text>
+      <Text bold color={color} wrap="truncate-end">{r1}</Text>
+      <Text bold color={color} wrap="truncate-end">{r2}</Text>
     </Box>
   );
 }

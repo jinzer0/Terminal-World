@@ -3,7 +3,6 @@ import { Box, Text, useInput, usePaste } from 'ink';
 import type { MemberRecord } from '../../core/auth-service.js';
 import { ServiceError } from '../../core/errors.js';
 import type { NoticeRecord, NoticeService } from '../../core/notice-service.js';
-import type { ServiceTheme } from '../../service/validation.js';
 import { ConfirmDialog } from '../components/ConfirmDialog.js';
 import { ClickableBox, ModalBackdrop } from '../design/pointer.js';
 import {
@@ -14,6 +13,7 @@ import {
   ListRow,
   NoticeBanner,
   Panel,
+  PillTag,
   StatusBadge,
 } from '../design/primitives.js';
 import {
@@ -26,6 +26,7 @@ import {
   sliceByWidth,
   splitGraphemes,
   truncateByWidth,
+  type TuiThemeId,
 } from '../design/tokens.js';
 
 export interface LobbyPresenceSummary {
@@ -38,7 +39,7 @@ export interface LobbyScreenProps {
   noticeService: NoticeService;
   currentMember: MemberRecord | null;
   presence?: LobbyPresenceSummary;
-  theme?: ServiceTheme;
+  theme?: TuiThemeId;
   width?: number;
   height?: number;
   active?: boolean;
@@ -447,28 +448,48 @@ export function LobbyScreen({
   return (
     <Box flexDirection="column" width={width} height={height} overflow="hidden">
       {/* Top Presence Summary Strip */}
-      <Box flexShrink={0}>
-        <Panel
-          tokens={tokens}
-          title="LOBBY · 접속 현황"
-          rightMeta={`온라인 ${presence.onlineMembers.length} · 자리비움 ${presence.awayMembers.length} · 게스트 ${presence.guestCount}`}
-          focused={false}
-          width={width}
-          paddingX={1}
-        >
-          <Box justifyContent="space-between" overflow="hidden">
-            <Text color={tokens.ink.ink2} wrap="truncate-end">
-              {presence.onlineMembers.length > 0
-                ? `${GLYPHS.online} ${presence.onlineMembers.map(m => `@${m.nickname}`).join(', ')}`
-                : `${GLYPHS.info} 현재 온라인 회원이 없습니다.`}
-            </Text>
-            {presence.awayMembers.length > 0 ? (
-              <Text color={tokens.status.warning} wrap="truncate-end">
-                {GLYPHS.away} {presence.awayMembers.map(m => `@${m.nickname}`).join(', ')}
-              </Text>
-            ) : null}
+      <Box
+        flexDirection="column"
+        flexShrink={0}
+        width={width}
+        paddingX={1}
+        backgroundColor={tokens.surface.rail}
+        overflow="hidden"
+      >
+        <Box justifyContent="space-between" overflow="hidden">
+          <Text bold color={tokens.ink.ink2} wrap="truncate-end">
+            {GLYPHS.accentBar} LOBBY · 접속 현황
+          </Text>
+          <Box flexDirection="row" gap={1} flexShrink={0} overflow="hidden">
+            <PillTag
+              tokens={tokens}
+              tone="success"
+              label={`${GLYPHS.online} 온라인 ${presence.onlineMembers.length}`}
+            />
+            <PillTag
+              tokens={tokens}
+              tone={presence.awayMembers.length > 0 ? 'warning' : 'muted'}
+              label={`${GLYPHS.away} 자리비움 ${presence.awayMembers.length}`}
+            />
+            <PillTag
+              tokens={tokens}
+              tone="muted"
+              label={`게스트 ${presence.guestCount}`}
+            />
           </Box>
-        </Panel>
+        </Box>
+        <Box justifyContent="space-between" overflow="hidden">
+          <Text color={tokens.ink.ink2} wrap="truncate-end">
+            {presence.onlineMembers.length > 0
+              ? `${GLYPHS.online} ${presence.onlineMembers.map(m => `@${m.nickname}`).join(', ')}`
+              : `${GLYPHS.info} 현재 온라인 회원이 없습니다.`}
+          </Text>
+          {presence.awayMembers.length > 0 ? (
+            <Text color={tokens.status.warning} wrap="truncate-end">
+              {GLYPHS.away} {presence.awayMembers.map(m => `@${m.nickname}`).join(', ')}
+            </Text>
+          ) : null}
+        </Box>
       </Box>
 
       {/* Main Content Area */}

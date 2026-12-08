@@ -17,6 +17,8 @@ import {
   KeyValueRow,
   NoticeBanner,
   Panel,
+  PillButton,
+  PillTag,
   StatusBadge,
   TabBar,
   type KeyHint,
@@ -50,11 +52,21 @@ export interface AuthGateScreenProps {
   height: number;
   theme?: ThemePalette;
   tokens?: SemanticTokens;
+  onlineCount?: number;
+  focusCount?: number;
+  onCycleTheme?: () => void;
   onAuthenticated: (member: MemberRecord) => void;
   onGuestEnter: () => void;
   onRecover?: (input: AccountRecoveryInput) => AccountRecoveryResult | void;
   onExit?: () => void;
 }
+
+const HERO_LOGO_LINES = [
+  '▀█▀ █▀▀ █▀█ █▀▄▀█ █ █▄ █ ▄▀█ █',
+  ' █  ██▄ █▀▄ █ ▀ █ █ █ ▀█ █▀█ █▄▄',
+  '█ █ █ █▀█ █▀█ █   █▀▄',
+  '▀▄▀▄▀ █▄█ █▀▄ █▄▄ █▄▀',
+] as const;
 
 const MODE_TABS: readonly TabBarItem[] = [
   { id: 'guest', shortcut: '1', label: '게스트 둘러보기', compactLabel: '게스트' },
@@ -203,6 +215,9 @@ export function AuthGateScreen({
   height,
   theme,
   tokens: providedTokens,
+  onlineCount = 0,
+  focusCount = 0,
+  onCycleTheme,
   onAuthenticated,
   onGuestEnter,
   onRecover,
@@ -381,7 +396,13 @@ export function AuthGateScreen({
         if (input === '2') { switchMode('login'); return; }
         if (input === '3') { switchMode('signup'); return; }
         if (input === '4') { switchMode('recover'); return; }
+        if ((input === 't' || input === 'T') && onCycleTheme) { onCycleTheme(); return; }
         if (input === 'q') { onExit?.(); return; }
+      }
+
+      if ((activeField === 'submit' || activeField === 'enter') && (input === 't' || input === 'T') && onCycleTheme) {
+        onCycleTheme();
+        return;
       }
 
       if ((activeField === 'submit' || activeField === 'enter') && key.return) {
@@ -571,11 +592,324 @@ export function AuthGateScreen({
   }
 
   const footerHints: KeyHint[] = [
-    { key: '1-4', label: '모드 전환' },
-    { key: 'Tab/↑↓', label: '항목 이동' },
-    { key: 'Enter', label: '실행' },
+    { key: '1-4', label: '모드' },
+    { key: 'Tab/↑↓', label: '이동' },
+    ...(onCycleTheme ? [{ key: 't', label: '테마', onClick: onCycleTheme }] : []),
+    { key: 'Enter', label: '접속' },
     { key: 'Ctrl+C', label: '종료', onClick: onExit },
   ];
+
+  const isHeroSplit = width >= 100;
+  const heroWidth = isHeroSplit ? Math.min(46, Math.floor(width * 0.44)) : 0;
+  const formPaneWidth = isHeroSplit ? Math.max(46, width - heroWidth) : containerWidth;
+  const formInnerWidth = Math.max(32, formPaneWidth - (isHeroSplit ? 6 : 2));
+  const formFieldWidth = Math.max(28, Math.min(54, formInnerWidth - 2));
+  const useFlatCompact = true;
+
+  const renderFormBody = () => (
+    <Box
+      flexDirection="column"
+      flexGrow={isCompact ? 1 : 0}
+      paddingY={isCompact ? 0 : 1}
+      gap={isCompact ? 0 : 1}
+      overflow="hidden"
+    >
+      {mode === 'guest' && (
+        <Box flexDirection="column" gap={1} marginTop={isCompact ? 1 : 0}>
+          <Text color={t.ink.ink1} wrap="wrap">
+            게스트 모드로 로비·카페·오픈소스 탐색·공개 개인 공간을 바로 둘러볼 수 있습니다.
+          </Text>
+          <Text color={t.ink.ink3} wrap="wrap">
+            글쓰기·방명록·RoofTop 채팅·집중 시간 기록에는 회원가입 또는 로그인이 필요합니다.
+          </Text>
+          <Box marginTop={isCompact ? 0 : 1} flexDirection="row" gap={2}>
+            <PillButton
+              tokens={t}
+              label="게스트로 월드 둘러보기"
+              shortcut="Enter"
+              primary
+              focused={activeField === 'enter'}
+              onClick={handleSubmit}
+            />
+          </Box>
+        </Box>
+      )}
+
+      {mode === 'login' && (
+        <Box flexDirection="column" gap={isCompact ? 0 : 1}>
+          <SingleLineField
+            label="아이디 (영문·숫자·_- 4~20자, 대소문자 무관)"
+            value={loginId}
+            onChange={setLoginId}
+            focused={activeField === 'loginId'}
+            placeholder="login_id"
+            width={formFieldWidth}
+            compact={useFlatCompact}
+            tokens={t}
+            onFocus={() => setFocusIdx(fields.indexOf('loginId'))}
+            onSubmit={() => setFocusIdx(2)}
+          />
+          <Box flexDirection="column">
+            <Text color={activeField === 'password' ? t.accent.primary : t.ink.ink3} bold={activeField === 'password'}>
+              비밀번호
+            </Text>
+            <SecretInput
+              value={password}
+              onChange={setPassword}
+              focused={activeField === 'password'}
+              width={formFieldWidth}
+              compact={useFlatCompact}
+              tokens={t}
+              onFocus={() => setFocusIdx(fields.indexOf('password'))}
+              onSubmit={handleSubmit}
+            />
+          </Box>
+          <Box marginTop={1} flexDirection="row" gap={2}>
+            <PillButton
+              tokens={t}
+              label="로그인"
+              shortcut="Enter"
+              primary
+              focused={activeField === 'submit'}
+              onClick={handleSubmit}
+            />
+            <PillButton
+              tokens={t}
+              label="게스트 둘러보기"
+              onClick={onGuestEnter}
+            />
+          </Box>
+        </Box>
+      )}
+
+      {mode === 'signup' && (
+        <Box flexDirection="column" gap={0}>
+          <SingleLineField
+            label="아이디 (영문·숫자·_- 4~20자)"
+            value={loginId}
+            onChange={setLoginId}
+            focused={activeField === 'loginId'}
+            placeholder="login_id"
+            width={formFieldWidth}
+            compact={useFlatCompact}
+            tokens={t}
+            onFocus={() => setFocusIdx(fields.indexOf('loginId'))}
+            onSubmit={() => setFocusIdx(2)}
+          />
+          <SingleLineField
+            label="닉네임 (한글·영문·숫자·_- 2~12자)"
+            value={nickname}
+            onChange={setNickname}
+            focused={activeField === 'nickname'}
+            placeholder="닉네임"
+            width={formFieldWidth}
+            compact={useFlatCompact}
+            tokens={t}
+            onFocus={() => setFocusIdx(fields.indexOf('nickname'))}
+            onSubmit={() => setFocusIdx(3)}
+          />
+          <Box flexDirection="column">
+            <Text color={activeField === 'password' ? t.accent.primary : t.ink.ink3} bold={activeField === 'password'} wrap="truncate-end">
+              비밀번호 (ASCII 10~24자, 대/소문자·숫자·특수 3종+)
+            </Text>
+            <SecretInput
+              value={password}
+              onChange={setPassword}
+              focused={activeField === 'password'}
+              width={formFieldWidth}
+              compact={useFlatCompact}
+              tokens={t}
+              onFocus={() => setFocusIdx(fields.indexOf('password'))}
+              onSubmit={() => setFocusIdx(4)}
+            />
+          </Box>
+          <Box flexDirection="column">
+            <Text color={activeField === 'passwordConfirm' ? t.accent.primary : t.ink.ink3} bold={activeField === 'passwordConfirm'}>
+              비밀번호 확인
+            </Text>
+            <SecretInput
+              value={passwordConfirm}
+              onChange={setPasswordConfirm}
+              focused={activeField === 'passwordConfirm'}
+              width={formFieldWidth}
+              compact={useFlatCompact}
+              tokens={t}
+              onFocus={() => setFocusIdx(fields.indexOf('passwordConfirm'))}
+              onSubmit={handleSubmit}
+            />
+          </Box>
+          <Box marginTop={1}>
+            <PillButton
+              tokens={t}
+              label="회원가입 및 자동 로그인"
+              shortcut="Enter"
+              primary
+              focused={activeField === 'submit'}
+              onClick={handleSubmit}
+            />
+          </Box>
+        </Box>
+      )}
+
+      {mode === 'recover' && (
+        <Box flexDirection="column" gap={isCompact ? 0 : 1}>
+          <SingleLineField
+            label="아이디"
+            value={loginId}
+            onChange={setLoginId}
+            focused={activeField === 'loginId'}
+            placeholder="login_id"
+            width={formFieldWidth}
+            compact={useFlatCompact}
+            tokens={t}
+            onFocus={() => setFocusIdx(fields.indexOf('loginId'))}
+            onSubmit={() => setFocusIdx(2)}
+          />
+          <Box flexDirection="column">
+            <Text color={activeField === 'recoveryCode' ? t.accent.primary : t.ink.ink3} bold={activeField === 'recoveryCode'}>
+              32자리 복구 코드
+            </Text>
+            <SecretInput
+              value={recoveryCode}
+              onChange={setRecoveryCode}
+              focused={activeField === 'recoveryCode'}
+              width={formFieldWidth}
+              compact={useFlatCompact}
+              tokens={t}
+              onFocus={() => setFocusIdx(fields.indexOf('recoveryCode'))}
+              onSubmit={() => setFocusIdx(3)}
+            />
+          </Box>
+          <Box flexDirection="column">
+            <Text color={activeField === 'password' ? t.accent.primary : t.ink.ink3} bold={activeField === 'password'}>
+              새 비밀번호
+            </Text>
+            <SecretInput
+              value={password}
+              onChange={setPassword}
+              focused={activeField === 'password'}
+              width={formFieldWidth}
+              compact={useFlatCompact}
+              tokens={t}
+              onFocus={() => setFocusIdx(fields.indexOf('password'))}
+              onSubmit={handleSubmit}
+            />
+          </Box>
+          <Box marginTop={1}>
+            <PillButton
+              tokens={t}
+              label="계정 복구 실행"
+              shortcut="Enter"
+              primary
+              focused={activeField === 'submit'}
+              onClick={handleSubmit}
+            />
+          </Box>
+        </Box>
+      )}
+
+      {error ? (
+        <Box marginTop={isCompact ? 0 : 1}>
+          <NoticeBanner tokens={t} tone="error" message={error} />
+        </Box>
+      ) : null}
+    </Box>
+  );
+
+  if (isHeroSplit) {
+    const bodyHeight = Math.max(16, height - 1);
+    return (
+      <Box
+        flexDirection="column"
+        width={width}
+        height={height}
+        backgroundColor={t.surface.canvas}
+        overflow="hidden"
+      >
+        <Box flexDirection="row" width={width} height={bodyHeight} overflow="hidden">
+          <Box
+            flexDirection="column"
+            width={heroWidth}
+            height={bodyHeight}
+            backgroundColor={t.surface.rail}
+            paddingX={3}
+            paddingY={2}
+            justifyContent="space-between"
+            overflow="hidden"
+          >
+            <Box flexDirection="column">
+              <Text color={t.ink.ink4}>
+                {GLYPHS.diamond} TERMINAL WORLD {GLYPHS.dot} 접속 게이트
+              </Text>
+              <Box flexDirection="column" marginTop={1}>
+                {HERO_LOGO_LINES.map((line, i) => (
+                  <Text key={i} bold color={t.accent.primary} wrap="truncate-end">
+                    {line}
+                  </Text>
+                ))}
+              </Box>
+              <Box marginTop={1}>
+                <Text color={t.ink.ink2} wrap="wrap">
+                  개발자들이 터미널을 떠나지 않고 함께 집중하고 대화하는 공간
+                </Text>
+              </Box>
+            </Box>
+
+            <Box flexDirection="column" gap={1}>
+              <Text color={t.ink.ink2} wrap="truncate-end">
+                <Text color={t.status.success}>{GLYPHS.online} {onlineCount} 온라인</Text>
+                {' '}
+                <Text color={t.ink.ink4}>{GLYPHS.dot}</Text>
+                {' '}
+                <Text color={t.accent.secondary}>{GLYPHS.timer} {focusCount} 집중</Text>
+                {' '}
+                <Text color={t.ink.ink4}>{GLYPHS.dot}</Text>
+                {' '}
+                <Text color={t.ink.ink3}>7 게시판</Text>
+              </Text>
+              <Box flexDirection="row" gap={1} alignItems="center">
+                <ClickableBox onClick={onCycleTheme} flexDirection="row">
+                  <PillTag tokens={t} tone="accent" label={`테마: ${t.label}`} />
+                </ClickableBox>
+                {onCycleTheme ? <Text color={t.ink.ink4}>t 전환</Text> : null}
+              </Box>
+            </Box>
+          </Box>
+
+          <Box
+            flexDirection="column"
+            flexGrow={1}
+            height={bodyHeight}
+            backgroundColor={t.surface.canvas}
+            paddingX={3}
+            paddingY={2}
+            justifyContent="center"
+            overflow="hidden"
+          >
+            <Box marginBottom={0}>
+              <TabBar
+                tokens={t}
+                items={MODE_TABS}
+                activeId={mode}
+                focused={activeField === 'tabs'}
+                compact={formPaneWidth < 60}
+                onSelect={id => switchMode(id as AuthGateMode)}
+              />
+            </Box>
+            <Divider tokens={t} width={formInnerWidth} />
+            {renderFormBody()}
+          </Box>
+        </Box>
+
+        <KeyHintBar
+          tokens={t}
+          hints={footerHints}
+          rightText={`[${t.label}]`}
+          maxWidth={width}
+        />
+      </Box>
+    );
+  }
 
   return (
     <Box
@@ -584,17 +918,18 @@ export function AuthGateScreen({
       height={height}
       backgroundColor={t.surface.canvas}
       alignItems="center"
-      justifyContent={height >= 30 ? 'center' : 'flex-start'}
+      justifyContent="flex-start"
       overflow="hidden"
     >
       <Panel
         tokens={t}
         variant="editorial"
         title="TERMINAL WORLD · 접속 게이트"
+        subtitle={t.label}
         rightMeta="SSH / TUI"
         focused
         width={containerWidth}
-        height={isCompact ? height : undefined}
+        height={height}
         paddingX={1}
         paddingY={0}
       >
@@ -604,215 +939,12 @@ export function AuthGateScreen({
             items={MODE_TABS}
             activeId={mode}
             focused={activeField === 'tabs'}
-            compact={width < 88}
+            compact
             onSelect={id => switchMode(id as AuthGateMode)}
           />
         </Box>
         <Divider tokens={t} width={innerWidth} />
-
-        <Box
-          flexDirection="column"
-          flexGrow={isCompact ? 1 : 0}
-          paddingY={isCompact ? 0 : 1}
-          gap={isCompact ? 0 : 1}
-          overflow="hidden"
-        >
-          {mode === 'guest' && (
-            <Box flexDirection="column" gap={1} marginTop={isCompact ? 1 : 0}>
-              <Text color={t.ink.ink1} wrap="wrap">
-                게스트 모드로 공용 공간(Lobby, Cafe, 오픈소스 탐색, 공개 개인 공간)을 둘러볼 수 있습니다.
-              </Text>
-              <Text color={t.ink.ink3} wrap="wrap">
-                글쓰기·방명록·채팅·집중 시간 기록에는 회원가입 또는 로그인이 필요합니다.
-              </Text>
-              <Box marginTop={isCompact ? 0 : 1}>
-                <ActionButton
-                  tokens={t}
-                  shortcut="Enter"
-                  label="게스트로 월드 둘러보기"
-                  active={activeField === 'enter'}
-                  tone="accent"
-                  onClick={handleSubmit}
-                />
-              </Box>
-            </Box>
-          )}
-
-          {mode === 'login' && (
-            <Box flexDirection="column" gap={isCompact ? 0 : 1}>
-              <SingleLineField
-                label="아이디 (영문·숫자·_- 4~20자, 대소문자 무관)"
-                value={loginId}
-                onChange={setLoginId}
-                focused={activeField === 'loginId'}
-                placeholder="login_id"
-                width={fieldWidth}
-                compact={isCompact}
-                tokens={t}
-                onFocus={() => setFocusIdx(fields.indexOf('loginId'))}
-                onSubmit={() => setFocusIdx(2)}
-              />
-              <Box flexDirection="column">
-                <Text color={activeField === 'password' ? t.accent.primary : t.ink.ink3} bold={activeField === 'password'}>
-                  비밀번호
-                </Text>
-                <SecretInput
-                  value={password}
-                  onChange={setPassword}
-                  focused={activeField === 'password'}
-                  width={fieldWidth}
-                  compact={isCompact}
-                  tokens={t}
-                  onFocus={() => setFocusIdx(fields.indexOf('password'))}
-                  onSubmit={handleSubmit}
-                />
-              </Box>
-              <Box marginTop={1}>
-                <ActionButton
-                  tokens={t}
-                  shortcut="Enter"
-                  label="로그인"
-                  active={activeField === 'submit'}
-                  tone="accent"
-                  onClick={handleSubmit}
-                />
-              </Box>
-            </Box>
-          )}
-
-          {mode === 'signup' && (
-            <Box flexDirection="column" gap={0}>
-              <SingleLineField
-                label="아이디 (영문·숫자·_- 4~20자)"
-                value={loginId}
-                onChange={setLoginId}
-                focused={activeField === 'loginId'}
-                placeholder="login_id"
-                width={fieldWidth}
-                compact={isCompact}
-                tokens={t}
-                onFocus={() => setFocusIdx(fields.indexOf('loginId'))}
-                onSubmit={() => setFocusIdx(2)}
-              />
-              <SingleLineField
-                label="닉네임 (한글·영문·숫자·_- 2~12자)"
-                value={nickname}
-                onChange={setNickname}
-                focused={activeField === 'nickname'}
-                placeholder="닉네임"
-                width={fieldWidth}
-                compact={isCompact}
-                tokens={t}
-                onFocus={() => setFocusIdx(fields.indexOf('nickname'))}
-                onSubmit={() => setFocusIdx(3)}
-              />
-              <Box flexDirection="column">
-                <Text color={activeField === 'password' ? t.accent.primary : t.ink.ink3} bold={activeField === 'password'} wrap="truncate-end">
-                  비밀번호 (ASCII 10~24자, 대/소문자·숫자·특수 3종+)
-                </Text>
-                <SecretInput
-                  value={password}
-                  onChange={setPassword}
-                  focused={activeField === 'password'}
-                  width={fieldWidth}
-                  compact={isCompact}
-                  tokens={t}
-                  onFocus={() => setFocusIdx(fields.indexOf('password'))}
-                  onSubmit={() => setFocusIdx(4)}
-                />
-              </Box>
-              <Box flexDirection="column">
-                <Text color={activeField === 'passwordConfirm' ? t.accent.primary : t.ink.ink3} bold={activeField === 'passwordConfirm'}>
-                  비밀번호 확인
-                </Text>
-                <SecretInput
-                  value={passwordConfirm}
-                  onChange={setPasswordConfirm}
-                  focused={activeField === 'passwordConfirm'}
-                  width={fieldWidth}
-                  compact={isCompact}
-                  tokens={t}
-                  onFocus={() => setFocusIdx(fields.indexOf('passwordConfirm'))}
-                  onSubmit={handleSubmit}
-                />
-              </Box>
-              <Box marginTop={1}>
-                <ActionButton
-                  tokens={t}
-                  shortcut="Enter"
-                  label="회원가입 및 자동 로그인"
-                  active={activeField === 'submit'}
-                  tone="accent"
-                  onClick={handleSubmit}
-                />
-              </Box>
-            </Box>
-          )}
-
-          {mode === 'recover' && (
-            <Box flexDirection="column" gap={isCompact ? 0 : 1}>
-              <SingleLineField
-                label="아이디"
-                value={loginId}
-                onChange={setLoginId}
-                focused={activeField === 'loginId'}
-                placeholder="login_id"
-                width={fieldWidth}
-                compact={isCompact}
-                tokens={t}
-                onFocus={() => setFocusIdx(fields.indexOf('loginId'))}
-                onSubmit={() => setFocusIdx(2)}
-              />
-              <Box flexDirection="column">
-                <Text color={activeField === 'recoveryCode' ? t.accent.primary : t.ink.ink3} bold={activeField === 'recoveryCode'}>
-                  32자리 복구 코드
-                </Text>
-                <SecretInput
-                  value={recoveryCode}
-                  onChange={setRecoveryCode}
-                  focused={activeField === 'recoveryCode'}
-                  width={fieldWidth}
-                  compact={isCompact}
-                  tokens={t}
-                  onFocus={() => setFocusIdx(fields.indexOf('recoveryCode'))}
-                  onSubmit={() => setFocusIdx(3)}
-                />
-              </Box>
-              <Box flexDirection="column">
-                <Text color={activeField === 'password' ? t.accent.primary : t.ink.ink3} bold={activeField === 'password'}>
-                  새 비밀번호
-                </Text>
-                <SecretInput
-                  value={password}
-                  onChange={setPassword}
-                  focused={activeField === 'password'}
-                  width={fieldWidth}
-                  compact={isCompact}
-                  tokens={t}
-                  onFocus={() => setFocusIdx(fields.indexOf('password'))}
-                  onSubmit={handleSubmit}
-                />
-              </Box>
-              <Box marginTop={1}>
-                <ActionButton
-                  tokens={t}
-                  shortcut="Enter"
-                  label="계정 복구 실행"
-                  active={activeField === 'submit'}
-                  tone="accent"
-                  onClick={handleSubmit}
-                />
-              </Box>
-            </Box>
-          )}
-
-          {error ? (
-            <Box marginTop={isCompact ? 0 : 1}>
-              <NoticeBanner tokens={t} tone="error" message={error} />
-            </Box>
-          ) : null}
-        </Box>
-
+        {renderFormBody()}
         <KeyHintBar tokens={t} hints={footerHints} maxWidth={innerWidth} />
       </Panel>
     </Box>

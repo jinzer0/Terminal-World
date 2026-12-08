@@ -27,6 +27,7 @@ import {
   ListRow,
   NoticeBanner,
   Panel,
+  PillTag,
   SectionHeader,
   type KeyHint,
 } from '../design/primitives.js';
@@ -40,6 +41,7 @@ import {
   THEME_ORDER,
   truncateByWidth,
   type SemanticTokens,
+  type TuiThemeId,
 } from '../design/tokens.js';
 
 export interface SpaceViewer {
@@ -55,6 +57,7 @@ export interface PersonalSpaceScreenProps {
   viewer: SpaceViewer;
   spaceIdentifier?: string;
   mode?: 'space' | 'archived';
+  theme?: TuiThemeId;
   width: number;
   height: number;
   active?: boolean;
@@ -242,6 +245,7 @@ export function PersonalSpaceScreen({
   viewer,
   spaceIdentifier,
   mode = 'space',
+  theme,
   width,
   height,
   active = true,
@@ -293,8 +297,8 @@ export function PersonalSpaceScreen({
   }, [spaceIdentifier, mode]);
 
   const tokens = useMemo(
-    () => resolveDesignTokens(detail?.personalSpace.colorTheme ?? 'dark'),
-    [detail?.personalSpace.colorTheme],
+    () => resolveDesignTokens(theme ?? detail?.personalSpace.colorTheme ?? 'dark'),
+    [theme, detail?.personalSpace.colorTheme],
   );
   const isOwner = Boolean(!isArchived && detail && !viewer.isGuest && viewer.memberId === detail.member.id);
   const selectedEntry = entries[cursor] ?? null;
@@ -766,7 +770,7 @@ export function PersonalSpaceScreen({
           ? `보관 방명록 ${GLYPHS.dot} ${ARCHIVED_SPACE_LABEL}`
           : `@${detail?.member.nickname ?? '...'}의 개인 공간`
       }
-      subtitle={isArchived ? '읽기 전용 · 새 글 불가' : THEME_LABELS[tokens.id]}
+      subtitle={isArchived ? '읽기 전용 · 새 글 불가' : tokens.label}
       rightMeta="Esc 월드 복귀"
       focused
       width={width}
@@ -807,18 +811,16 @@ export function PersonalSpaceScreen({
                 maxWidth={metaWidth}
                 valueColor={tokens.ink.ink2}
               />
-              <KeyValueRow
-                tokens={tokens}
-                label="기술 스택"
-                value={
-                  detail.profile.technologyStack.length > 0
-                    ? detail.profile.technologyStack.join(', ')
-                    : '(없음)'
-                }
-                labelWidth={8}
-                maxWidth={metaWidth}
-                valueColor={tokens.ink.ink3}
-              />
+              <Box flexDirection="row" gap={1} overflow="hidden">
+                <Text color={tokens.ink.ink3}>기술스택 </Text>
+                {detail.profile.technologyStack.length > 0 ? (
+                  detail.profile.technologyStack.slice(0, 5).map(tech => (
+                    <PillTag key={tech} tokens={tokens} tone="accent" label={tech} />
+                  ))
+                ) : (
+                  <Text color={tokens.ink.ink4}>(없음)</Text>
+                )}
+              </Box>
               <KeyValueRow
                 tokens={tokens}
                 label="프로젝트"
