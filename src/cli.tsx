@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import './ssh/force-color.js';
 import { realpathSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
