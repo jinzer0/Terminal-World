@@ -19,6 +19,7 @@ export function PreviewPane({ preview, width = 76 }: PreviewPaneProps) {
       width={width}
       borderStyle="round"
       borderColor={palette.accent}
+      borderBackgroundColor={palette.background}
       backgroundColor={palette.background}
       paddingX={1}
     >
@@ -30,8 +31,9 @@ export function PreviewPane({ preview, width = 76 }: PreviewPaneProps) {
       </Box>
       <Box
         flexDirection="column"
-        borderStyle="single"
+        borderStyle="round"
         borderColor={palette.border}
+        borderBackgroundColor={palette.background}
         paddingX={1}
         marginTop={1}
       >

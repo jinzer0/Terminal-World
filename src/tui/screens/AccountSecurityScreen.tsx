@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Box, Text, useInput, usePaste } from 'ink';
+import { Box, Text, useInput, usePaste, useStdout } from 'ink';
 import type { AccountLifecycleService } from '../../core/account-lifecycle-service.js';
 import { toServiceError } from '../../core/errors.js';
 import type { ContentReportRecord, ModerationService } from '../../core/moderation-service.js';
@@ -8,6 +8,7 @@ import { inputActions } from '../../ui/Input.js';
 import { ConfirmDialog } from '../components/ConfirmDialog.js';
 import { SecretInput } from '../components/SecretInput.js';
 import { getThemePalette, type ThemePalette } from '../components/Themes.js';
+import { copyToTerminalClipboard, usePauseMouseCapture } from '../design/pointer.js';
 
 export interface IntegrationGrantView {
   id: string;
@@ -101,8 +102,9 @@ function ApprovalCodeInput({
   return (
     <Box
       width={24}
-      borderStyle="single"
+      borderStyle="round"
       borderColor={focused ? theme.accent : theme.border}
+      borderBackgroundColor={theme.background}
       paddingX={1}
     >
       <Text color={value ? theme.text : theme.muted}>
@@ -144,6 +146,8 @@ export function AccountSecurityScreen({
   // Recovery code reissue state
   const [recoveryPassword, setRecoveryPassword] = useState('');
   const [issuedRecoveryCode, setIssuedRecoveryCode] = useState<string | null>(null);
+  const { stdout } = useStdout();
+  usePauseMouseCapture(Boolean(issuedRecoveryCode));
 
   // Integrations state
   const [approvalCode, setApprovalCode] = useState('');
@@ -303,6 +307,13 @@ export function AccountSecurityScreen({
     (input, key) => {
       if (withdrawConfirmOpen) return;
 
+      if (tab === 'recovery' && issuedRecoveryCode && (input === 'c' || input === 'C') && activeField !== 'recoveryPassword') {
+        if (copyToTerminalClipboard(stdout, issuedRecoveryCode)) {
+          setStatusMessage('✓ 새 복구 코드를 클립보드에 복사했습니다 (OSC 52).');
+        }
+        return;
+      }
+
       if (key.escape) {
         if (focusIdx > 0) {
           setFocusIdx(0);
@@ -437,6 +448,8 @@ export function AccountSecurityScreen({
           flexDirection="column"
           borderStyle="round"
           borderColor={palette.border}
+          borderBackgroundColor={palette.background}
+          backgroundColor={palette.background}
           paddingX={2}
           paddingY={1}
           flexGrow={1}
@@ -511,9 +524,21 @@ export function AccountSecurityScreen({
                 {' [복구 코드 재발급] '}
               </Text>
               {issuedRecoveryCode && (
-                <Box borderStyle="double" borderColor={palette.success} paddingX={2} paddingY={1} marginTop={1}>
+                <Box
+                  flexDirection="column"
+                  borderStyle="round"
+                  borderColor={palette.success}
+                  borderBackgroundColor={palette.background}
+                  backgroundColor={palette.background}
+                  paddingX={2}
+                  paddingY={1}
+                  marginTop={1}
+                >
                   <Text bold color={palette.success}>
                     새 복구 코드 (1회 표시): {issuedRecoveryCode}
+                  </Text>
+                  <Text color={palette.muted}>
+                    마우스 드래그로 직접 복사하거나, c 키를 눌러 클립보드에 복사할 수 있습니다.
                   </Text>
                 </Box>
               )}

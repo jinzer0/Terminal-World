@@ -45,9 +45,10 @@ export function ConfirmDialog({
   return (
     <Box
       flexDirection="column"
-      borderStyle="bold"
+      borderStyle="round"
       borderColor={accentColor}
-      backgroundColor={theme.panel}
+      borderBackgroundColor={theme.background}
+      backgroundColor={theme.background}
       paddingX={2}
       paddingY={1}
     >

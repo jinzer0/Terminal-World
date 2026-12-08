@@ -17,10 +17,13 @@ import type { RecruitmentService } from '../core/recruitment-service.js';
 import type { ServiceTheme } from '../service/validation.js';
 import { getThemePalette } from './components/Themes.js';
 import { CommandPalette, type PaletteCommand } from './design/CommandPalette.js';
+import { ClickableBox } from './design/pointer.js';
 import {
+  ActionButton,
   Divider,
   ListRow,
   Panel,
+  SpaceCard,
   StatusBadge,
   type KeyHint,
 } from './design/primitives.js';
@@ -50,19 +53,9 @@ import { OssDiscoveryScreen } from './screens/OssDiscoveryScreen.js';
 import { PersonalSpaceScreen, type SpaceViewer } from './screens/PersonalSpaceScreen.js';
 import { RecruitmentScreen } from './screens/RecruitmentScreen.js';
 import { RoofTopScreen } from './screens/RoofTopScreen.js';
-import {
-  buildWorldMap,
-  computeCameraViewport,
-  getAdjacentSpace,
-  moveAvatar,
-  PUBLIC_SPACES,
-  renderWorldMapLines,
-  type CameraViewport,
-  type RemoteAvatar,
-  type WorldCounts,
-} from './world-map.js';
+import { PUBLIC_SPACES, type RemoteAvatar, type WorldCounts } from './world-map.js';
 
-export type WorldViewMode = 'map' | 'list';
+export type WorldViewMode = 'cards' | 'list';
 
 export type ActiveWorldScreen =
   | { kind: 'world' }
@@ -81,7 +74,10 @@ export interface WorldScreenContext {
 
 export interface ListEntryItem {
   id: string;
+  shortcut?: string;
+  title: string;
   label: string;
+  subtitle?: string;
   description: string;
   badge?: string;
   target: ActiveWorldScreen;
@@ -119,12 +115,12 @@ export interface WorldAppProps {
 }
 
 export function resolveResponsiveDefaultMode(columns: number, rows: number): WorldViewMode {
-  return columns >= 120 && rows >= 30 ? 'map' : 'list';
+  return columns >= 100 && rows >= 26 ? 'cards' : 'list';
 }
 
 function getScreenBadge(screen: ActiveWorldScreen, viewMode: WorldViewMode): string {
   if (screen.kind === 'world') {
-    return viewMode === 'map' ? '2.5D MAP' : '목록 탐색';
+    return viewMode === 'cards' ? '공간 카드' : '목록 탐색';
   }
   if (screen.kind === 'account') return '계정·보안';
   if (screen.kind === 'admin') return '관리자';
@@ -153,7 +149,6 @@ export function WorldApp({
   sessionId = null,
   initialViewer = null,
   theme = 'dark',
-  onlineAvatars = [],
   worldCounts,
   onlineSummary,
   renderScreen,
@@ -161,7 +156,6 @@ export function WorldApp({
   onGuestEnter,
   onRecover,
   onEnterSpace,
-  onMoveAvatar,
   onSessionOpened,
   onExit,
 }: WorldAppProps) {
@@ -174,7 +168,7 @@ export function WorldApp({
   const [managedSessionId, setManagedSessionId] = useState<string | null>(null);
   const effectiveSessionId = sessionId ?? managedSessionId;
 
-  // Persistent Workbench UI state
+  // Direction C Hybrid Workbench UI state
   const [railVisible, setRailVisible] = useState(true);
   const [railFocused, setRailFocused] = useState(false);
   const [railCursor, setRailCursor] = useState(0);
@@ -295,21 +289,6 @@ export function WorldApp({
     return presenceService.getLobbyOverview();
   }, [presenceService, presenceTick]);
 
-  const effectiveOnlineAvatars: readonly RemoteAvatar[] = useMemo(() => {
-    if (onlineAvatars.length > 0 || !liveOverview) return onlineAvatars;
-    return liveOverview.activeAvatars
-      .filter(a => a.memberId !== null && a.nickname !== null && a.memberId !== viewer?.memberId)
-      .map(a => ({
-        sessionId: a.sessionId,
-        memberId: a.memberId,
-        nickname: a.nickname!,
-        x: a.worldX,
-        y: a.worldY,
-        spaceId: a.spaceId,
-        away: a.status === 'away',
-      }));
-  }, [onlineAvatars, liveOverview, viewer?.memberId]);
-
   const effectiveOnlineSummary = useMemo(() => {
     if (onlineSummary) return onlineSummary;
     if (!liveOverview) return undefined;
@@ -328,18 +307,18 @@ export function WorldApp({
   const [viewMode, setViewMode] = useState<WorldViewMode>(() =>
     resolveResponsiveDefaultMode(columns, rows),
   );
-  const prevTerminalBucketRef = useRef<'wide' | 'compact'>(
-    columns >= 120 && rows >= 30 ? 'wide' : 'compact',
+  const prevTerminalBucketRef = useRef<'cards' | 'list'>(
+    columns >= 100 && rows >= 26 ? 'cards' : 'list',
   );
-  const [listCursor, setListCursor] = useState(0);
+  const [cursor, setCursor] = useState(0);
 
-  // Auto-fallback to list mode when terminal shrinks below 120x30, and restore map when grown back
+  // Auto-fallback to list mode when terminal shrinks to 80x24, and restore cards when grown back
   useEffect(() => {
     if (columns < 80 || rows < 24) return;
-    const bucket: 'wide' | 'compact' = columns >= 120 && rows >= 30 ? 'wide' : 'compact';
+    const bucket: 'cards' | 'list' = columns >= 100 && rows >= 26 ? 'cards' : 'list';
     if (bucket !== prevTerminalBucketRef.current) {
       prevTerminalBucketRef.current = bucket;
-      setViewMode(bucket === 'wide' ? 'map' : 'list');
+      setViewMode(bucket);
     }
   }, [columns, rows]);
 
@@ -354,7 +333,6 @@ export function WorldApp({
         : null,
     [personalSpaces, viewer],
   );
-  const worldMap = useMemo(() => buildWorldMap(personalSpaces), [personalSpaces]);
 
   const stageDims = computeStageDimensions(columns, rows, {
     railVisible,
@@ -362,37 +340,48 @@ export function WorldApp({
     hasNotice: Boolean(statusNotice?.message),
   });
 
-  const [playerPos, setPlayerPos] = useState<{ x: number; y: number }>(() => worldMap.defaultSpawn);
-  const viewportWidth = Math.max(20, stageDims.stageWidth - 4);
-  const viewportHeight = Math.max(10, stageDims.stageHeight - 4);
-  const [camera, setCamera] = useState<CameraViewport>(() =>
-    computeCameraViewport(worldMap, worldMap.defaultSpawn, viewportWidth, viewportHeight),
-  );
+  const gridCols = stageDims.stageWidth >= 84 ? 3 : stageDims.stageWidth >= 52 ? 2 : 1;
 
-  useEffect(() => {
-    setCamera(prev =>
-      computeCameraViewport(worldMap, playerPos, viewportWidth, viewportHeight, prev),
-    );
-  }, [worldMap, playerPos, viewportWidth, viewportHeight]);
+  const menuItems: ListEntryItem[] = useMemo(() => {
+    const shortcuts: Record<string, string> = {
+      'space:lobby': '1',
+      'space:cafe': '2',
+      'space:focus': '3',
+      'space:rooftop': '4',
+      'space:living': '5',
+      'space:oss': '6',
+    };
 
-  const adjacent = useMemo(
-    () => getAdjacentSpace(worldMap, playerPos.x, playerPos.y),
-    [worldMap, playerPos],
-  );
-
-  const listItems: ListEntryItem[] = useMemo(() => {
-    const items: ListEntryItem[] = PUBLIC_SPACES.map(pub => ({
-      id: pub.id,
-      label: `[공용] ${pub.title} (${pub.shortLabel})`,
-      description: pub.description,
-      badge: pub.subtitle,
-      target: { kind: 'space', spaceId: pub.id },
-    }));
+    const items: ListEntryItem[] = PUBLIC_SPACES.map(pub => {
+      let badge = pub.subtitle;
+      if (pub.id === 'space:lobby' && effectiveOnlineSummary) {
+        badge = `● ${effectiveOnlineSummary.onlineCount}`;
+      } else if (pub.id === 'space:focus' && activeFocusSummary) {
+        badge = '● 집중중';
+      } else if (pub.id === 'space:living' && effectiveOnlineSummary?.awayCount) {
+        badge = `◐ ${effectiveOnlineSummary.awayCount}`;
+      } else if (worldCounts?.bySpaceId?.[pub.id]) {
+        badge = `● ${worldCounts.bySpaceId[pub.id]}`;
+      }
+      return {
+        id: pub.id,
+        shortcut: shortcuts[pub.id],
+        title: pub.title,
+        label: `[공용] ${pub.title} (${pub.shortLabel})`,
+        subtitle: pub.shortLabel,
+        description: pub.description,
+        badge,
+        target: { kind: 'space', spaceId: pub.id },
+      };
+    });
 
     if (recruitmentService) {
       items.push({
         id: 'space:recruitment',
+        shortcut: '7',
+        title: '모집 게시판',
         label: '[공용] 프로젝트·해커톤 모집',
+        subtitle: 'RECRUITMENT',
         description: '팀원 모집 · 마감 필터 · 북마크',
         badge: '모집',
         target: { kind: 'space', spaceId: 'space:recruitment' },
@@ -402,11 +391,14 @@ export function WorldApp({
     if (myPersonalSpace) {
       items.push({
         id: `my:${myPersonalSpace.spaceId}`,
+        shortcut: 'P',
+        title: `내 공간 @${myPersonalSpace.nickname}`,
         label: `[내 터미널] @${myPersonalSpace.nickname}`,
+        subtitle: 'MY TERMINAL',
         description:
           myPersonalSpace.currentStatus ||
           myPersonalSpace.introduction ||
-          '내 프로필 및 방명록 관리',
+          '내 프로필 · ASCII Art · 방명록 관리',
         badge: myPersonalSpace.colorTheme,
         target: { kind: 'space', spaceId: myPersonalSpace.spaceId },
       });
@@ -416,8 +408,10 @@ export function WorldApp({
       if (viewer?.memberId && ps.memberId === viewer.memberId) continue;
       items.push({
         id: ps.spaceId,
+        title: `@${ps.nickname}`,
         label: `[개인] @${ps.nickname}`,
-        description: ps.currentStatus || ps.introduction || '개인 터미널 공간',
+        subtitle: 'PERSONAL',
+        description: ps.currentStatus || ps.introduction || '개인 터미널 공간 방문',
         badge: ps.colorTheme,
         target: { kind: 'space', spaceId: ps.spaceId },
       });
@@ -425,18 +419,28 @@ export function WorldApp({
 
     items.push({
       id: 'archived-guestbook',
+      title: '보관 방명록',
       label: '[보관] 탈퇴한 사용자의 공간',
+      subtitle: 'ARCHIVE',
       description: '탈퇴 회원의 공간에 남겨진 방명록 보관 목록 (읽기 전용)',
-      badge: '보관',
+      badge: '읽기전용',
       target: { kind: 'archived-guestbook' },
     });
 
     return items;
-  }, [personalSpaces, myPersonalSpace, viewer, recruitmentService]);
+  }, [
+    personalSpaces,
+    myPersonalSpace,
+    viewer,
+    recruitmentService,
+    effectiveOnlineSummary,
+    activeFocusSummary,
+    worldCounts,
+  ]);
 
   useEffect(() => {
-    setListCursor(c => Math.max(0, Math.min(c, Math.max(0, listItems.length - 1))));
-  }, [listItems.length]);
+    setCursor(c => Math.max(0, Math.min(c, Math.max(0, menuItems.length - 1))));
+  }, [menuItems.length]);
 
   const enterTarget = (target: ActiveWorldScreen) => {
     setStatusNotice(null);
@@ -470,17 +474,17 @@ export function WorldApp({
     onEnterSpace?.('space:lobby');
   };
 
-  // Persistent Left Navigation Rail items
-  const railEntries: Array<RailNavItem & { onActivate: () => void }> = useMemo(() => {
-    const entries: Array<RailNavItem & { onActivate: () => void }> = [
+  // Persistent Left Surface Navigation Rail items (keyboard + mouse clickable)
+  const railEntries: RailNavItem[] = useMemo(() => {
+    const entries: RailNavItem[] = [
       {
         id: 'world',
         shortcut: 'M',
-        label: viewMode === 'map' ? '2.5D 월드맵' : '목록 탐색',
+        label: viewMode === 'cards' ? '공간 카드' : '목록 탐색',
         active: screen.kind === 'world',
         onActivate: () => {
           if (screen.kind === 'world') {
-            setViewMode(prev => (prev === 'map' ? 'list' : 'map'));
+            setViewMode(prev => (prev === 'cards' ? 'list' : 'cards'));
           } else {
             handleBackToWorld();
           }
@@ -591,6 +595,21 @@ export function WorldApp({
       });
     }
 
+    entries.push({
+      id: 'auth-switch',
+      shortcut: 'L',
+      label: viewer?.isGuest ? '로그인/가입' : '로그아웃',
+      active: false,
+      dividerBefore: true,
+      onActivate: () => {
+        setScreen({ kind: 'world' });
+        setRailFocused(false);
+        setPaletteOpen(false);
+        setHelpVisible(false);
+        setViewer(null);
+      },
+    });
+
     return entries;
   }, [
     viewMode,
@@ -605,26 +624,26 @@ export function WorldApp({
   // Command Palette commands
   const paletteCommands: PaletteCommand[] = useMemo(() => {
     const cmds: PaletteCommand[] = railEntries
-      .filter(e => !e.disabled)
+      .filter(e => !e.disabled && e.onActivate)
       .map(e => ({
         id: `nav:${e.id}`,
         label: e.label,
-        description: e.id === 'world' ? '월드로 돌아가거나 2.5D 맵/목록 전환' : `${e.label} 화면으로 즉시 이동`,
+        description: e.id === 'world' ? '홈으로 돌아가거나 카드/목록 전환' : `${e.label} 화면으로 즉시 이동`,
         shortcut: e.shortcut,
         category: '공간',
-        onSelect: e.onActivate,
+        onSelect: e.onActivate!,
       }));
 
     cmds.push(
       {
         id: 'action:toggle-mode',
-        label: viewMode === 'map' ? '목록 탐색 모드로 전환' : '2.5D 월드맵 모드로 전환',
-        description: '월드 화면 표시 방식 변경',
+        label: viewMode === 'cards' ? '목록 탐색 보기로 전환' : '공간 카드 메뉴로 전환',
+        description: '홈 화면 표시 방식 변경',
         shortcut: 'm',
         category: '보기',
         onSelect: () => {
           setScreen({ kind: 'world' });
-          setViewMode(prev => (prev === 'map' ? 'list' : 'map'));
+          setViewMode(prev => (prev === 'cards' ? 'list' : 'cards'));
         },
       },
       {
@@ -746,11 +765,11 @@ export function WorldApp({
       }
 
       if (input === 'm' || input === 'M') {
-        setViewMode(prev => (prev === 'map' ? 'list' : 'map'));
+        setViewMode(prev => (prev === 'cards' ? 'list' : 'cards'));
         return;
       }
 
-      // Direct jump keys (Posting pattern: 1-7, p, a, g)
+      // Direct jump keys (1-7, p, a, g)
       const jumpMap: Record<string, string> = {
         '1': 'space:lobby',
         '2': 'space:cafe',
@@ -762,17 +781,17 @@ export function WorldApp({
       };
       if (jumpMap[input]) {
         const entry = railEntries.find(e => e.id === jumpMap[input]);
-        entry?.onActivate();
+        entry?.onActivate?.();
         return;
       }
 
       if (input === 'p' || input === 'P') {
-        railEntries.find(e => e.id === 'personal')?.onActivate();
+        railEntries.find(e => e.id === 'personal')?.onActivate?.();
         return;
       }
 
       if (input === 'a' || input === 'A') {
-        railEntries.find(e => e.id === 'account')?.onActivate();
+        railEntries.find(e => e.id === 'account')?.onActivate?.();
         return;
       }
 
@@ -782,6 +801,11 @@ export function WorldApp({
           return;
         }
         enterTarget({ kind: 'admin' });
+        return;
+      }
+
+      if (input === 'L') {
+        railEntries.find(e => e.id === 'auth-switch')?.onActivate?.();
         return;
       }
 
@@ -800,56 +824,46 @@ export function WorldApp({
           return;
         }
         if (key.return) {
-          railEntries[railCursor]?.onActivate();
+          railEntries[railCursor]?.onActivate?.();
           return;
         }
         return;
       }
 
-      // Main Stage navigation (2.5D map or space list)
-      if (viewMode === 'map') {
-        let dx = 0;
-        let dy = 0;
-        if (key.upArrow || input === 'k') dy = -1;
-        else if (key.downArrow || input === 'j') dy = 1;
-        else if (key.leftArrow || input === 'h') dx = -1;
-        else if (key.rightArrow || input === 'l') dx = 1;
-
-        if (dx !== 0 || dy !== 0) {
-          const moved = moveAvatar(worldMap, playerPos, dx, dy);
-          if (moved.moved) {
-            const nextPos = { x: moved.x, y: moved.y };
-            setPlayerPos(nextPos);
-            setCamera(prev =>
-              computeCameraViewport(worldMap, nextPos, viewportWidth, viewportHeight, prev),
-            );
-            if (presenceService && effectiveSessionId) {
-              try {
-                presenceService.moveAvatar(effectiveSessionId, moved.x, moved.y);
-              } catch {
-                // Ignore stale session during local transitions
-              }
-            }
-            onMoveAvatar?.(moved.x, moved.y);
-          }
+      // Main Stage navigation (2D Card Grid or 1D List)
+      if (viewMode === 'cards') {
+        if (key.leftArrow || input === 'h') {
+          setCursor(c => Math.max(0, c - 1));
           return;
         }
-
-        if (key.return && adjacent) {
-          enterTarget({ kind: 'space', spaceId: adjacent.space.id });
+        if (key.rightArrow || input === 'l') {
+          setCursor(c => Math.min(Math.max(0, menuItems.length - 1), c + 1));
+          return;
+        }
+        if (key.upArrow || input === 'k') {
+          setCursor(c => Math.max(0, c - gridCols));
+          return;
+        }
+        if (key.downArrow || input === 'j') {
+          setCursor(c => Math.min(Math.max(0, menuItems.length - 1), c + gridCols));
+          return;
+        }
+        if (key.return) {
+          const item = menuItems[cursor];
+          if (item) enterTarget(item.target);
           return;
         }
       } else {
         if (key.upArrow || input === 'k') {
-          setListCursor(c => Math.max(0, c - 1));
+          setCursor(c => Math.max(0, c - 1));
           return;
         }
         if (key.downArrow || input === 'j') {
-          setListCursor(c => Math.min(Math.max(0, listItems.length - 1), c + 1));
+          setCursor(c => Math.min(Math.max(0, menuItems.length - 1), c + 1));
           return;
         }
         if (key.return) {
-          const item = listItems[listCursor];
+          const item = menuItems[cursor];
           if (item) enterTarget(item.target);
           return;
         }
@@ -911,20 +925,20 @@ export function WorldApp({
         flexDirection="column"
         width={columns}
         height={rows}
-        backgroundColor={tokens.bg.base}
+        backgroundColor={tokens.surface.canvas}
         padding={1}
         justifyContent="center"
       >
-        <Panel tokens={tokens} title="화면 크기 안내" focused>
+        <Panel tokens={tokens} variant="rounded" title="화면 크기 안내" focused paddingX={2} paddingY={1}>
           <StatusBadge
             tokens={tokens}
             tone="error"
             label="터미널 창을 80×24 이상으로 확대해 주세요"
           />
-          <Text color={tokens.fg.primary}>
+          <Text color={tokens.ink.ink1}>
             현재 크기: {columns}×{rows} (권장 120×30 {GLYPHS.dot} 최소 80×24)
           </Text>
-          <Text color={tokens.fg.muted}>
+          <Text color={tokens.ink.ink3}>
             작성 중인 초안과 현재 화면 상태는 유지됩니다 {GLYPHS.dot} Ctrl+C 종료
           </Text>
         </Panel>
@@ -1219,163 +1233,262 @@ export function WorldApp({
           paddingX={2}
           paddingY={1}
         >
-          <Text color={tokens.fg.primary}>
+          <Text color={tokens.ink.ink1}>
             {pub?.description ?? '해당 공간 어댑터가 연결되면 상세 화면이 표시됩니다.'}
           </Text>
           <Box marginTop={1}>
-            <Text color={tokens.fg.muted}>Esc를 누르면 월드로 복귀합니다.</Text>
+            <Text color={tokens.ink.ink3}>Esc를 누르면 홈 메뉴로 복귀합니다.</Text>
           </Box>
         </Panel>
       );
     }
 
-    // World Stage: 2.5D Map OR Space List
-    if (viewMode === 'map') {
-      const mapLines = renderWorldMapLines(worldMap, {
-        playerX: playerPos.x,
-        playerY: playerPos.y,
-        playerNickname: viewer.nickname,
-        remoteAvatars: effectiveOnlineAvatars,
-        camera,
-        counts: worldCounts,
-      });
+    // World Home Stage: Interactive Rounded Space Card Grid OR Compact Clickable List
+    const innerWidth = Math.max(24, stageDims.stageWidth - 4);
+
+    if (viewMode === 'cards') {
+      const cardHeight = 6;
+      const visibleCardRows = Math.max(1, Math.floor((stageDims.stageHeight - 4) / cardHeight));
+      const totalRows = Math.ceil(menuItems.length / gridCols);
+      const currentRow = Math.floor(cursor / gridCols);
+      const startRow = Math.max(
+        0,
+        Math.min(currentRow - Math.floor(visibleCardRows / 2), Math.max(0, totalRows - visibleCardRows)),
+      );
+      const endRow = Math.min(totalRows, startRow + visibleCardRows);
+      const cardWidth = Math.max(22, Math.floor((innerWidth - (gridCols - 1)) / gridCols));
+
+      const rowsToRender: Array<Array<{ item: ListEntryItem; index: number }>> = [];
+      for (let r = startRow; r < endRow; r += 1) {
+        const rowSlice: Array<{ item: ListEntryItem; index: number }> = [];
+        for (let c = 0; c < gridCols; c += 1) {
+          const idx = r * gridCols + c;
+          const item = menuItems[idx];
+          if (item) rowSlice.push({ item, index: idx });
+        }
+        rowsToRender.push(rowSlice);
+      }
 
       return (
-        <Panel
-          tokens={tokens}
-          title="2.5D WORLD MAP"
-          shortcut="M"
-          subtitle={
-            adjacent
-              ? `인접: [${adjacent.space.label}] ${adjacent.space.title} · Enter 입장`
-              : `좌표 (${playerPos.x}, ${playerPos.y})`
-          }
-          focused={!railFocused}
+        <ClickableBox
+          onWheel={dir => {
+            setCursor(c =>
+              Math.max(0, Math.min(menuItems.length - 1, c + dir * gridCols)),
+            );
+          }}
+          flexDirection="column"
           flexGrow={1}
-          paddingX={1}
+          paddingX={2}
+          paddingY={1}
+          overflow="hidden"
         >
-          {mapLines.map((line, idx) => (
-            <Text key={idx} color={tokens.fg.primary} wrap="truncate-end">
-              {line}
-            </Text>
-          ))}
-        </Panel>
+          {/* Editorial Stage Header + Clickable Mode Buttons */}
+          <Box justifyContent="space-between" marginBottom={1}>
+            <Box>
+              <Text bold color={!railFocused ? tokens.accent.primary : tokens.ink.ink2}>
+                {!railFocused ? `${GLYPHS.accentBar} ` : '  '}공간 카드 메뉴
+              </Text>
+              <Text color={tokens.ink.ink4}>
+                {' '}
+                {GLYPHS.dot} 클릭 또는 방향키로 선택 ({cursor + 1}/{menuItems.length})
+              </Text>
+            </Box>
+            <Box flexDirection="row" gap={1}>
+              <ActionButton
+                tokens={tokens}
+                label="카드"
+                active
+                onClick={() => setViewMode('cards')}
+              />
+              <ActionButton
+                tokens={tokens}
+                label="목록"
+                onClick={() => setViewMode('list')}
+              />
+              <ActionButton
+                tokens={tokens}
+                shortcut="Ctrl+K"
+                label="팔레트"
+                onClick={() => setPaletteOpen(true)}
+              />
+            </Box>
+          </Box>
+
+          {/* Rounded Card Grid */}
+          <Box flexDirection="column" flexGrow={1} overflow="hidden">
+            {rowsToRender.map((rowItems, rowIdx) => (
+              <Box key={startRow + rowIdx} flexDirection="row" gap={1}>
+                {rowItems.map(({ item, index }) => (
+                  <SpaceCard
+                    key={item.id}
+                    tokens={tokens}
+                    shortcut={item.shortcut}
+                    title={item.title}
+                    subtitle={item.subtitle}
+                    description={item.description}
+                    badge={item.badge}
+                    selected={!railFocused && index === cursor}
+                    width={cardWidth}
+                    height={cardHeight}
+                    onClick={() => {
+                      setCursor(index);
+                      enterTarget(item.target);
+                    }}
+                  />
+                ))}
+              </Box>
+            ))}
+          </Box>
+        </ClickableBox>
       );
     }
 
-    const visibleRows = Math.max(4, stageDims.stageHeight - 4);
+    // Compact Clickable List View (80x24 default or 'm' toggle)
+    const visibleRows = Math.max(4, stageDims.stageHeight - 5);
     const startIdx = Math.max(
       0,
-      Math.min(listCursor - Math.floor(visibleRows / 2), Math.max(0, listItems.length - visibleRows)),
+      Math.min(cursor - Math.floor(visibleRows / 2), Math.max(0, menuItems.length - visibleRows)),
     );
-    const visibleItems = listItems.slice(startIdx, startIdx + visibleRows);
+    const visibleItems = menuItems.slice(startIdx, startIdx + visibleRows);
 
     return (
-      <Panel
-        tokens={tokens}
-        title="목록 탐색"
-        shortcut="M"
-        subtitle="공용 공간 · 개인 터미널"
-        rightMeta={`${listCursor + 1}/${listItems.length}`}
-        focused={!railFocused}
+      <ClickableBox
+        onWheel={dir => {
+          setCursor(c => Math.max(0, Math.min(menuItems.length - 1, c + dir)));
+        }}
+        flexDirection="column"
         flexGrow={1}
-        paddingX={1}
+        paddingX={2}
+        paddingY={1}
+        overflow="hidden"
       >
-        {visibleItems.map((item, idx) => {
-          const actualIdx = startIdx + idx;
-          return (
-            <ListRow
-              key={item.id}
+        <Box justifyContent="space-between" marginBottom={1}>
+          <Box>
+            <Text bold color={!railFocused ? tokens.accent.primary : tokens.ink.ink2}>
+              {!railFocused ? `${GLYPHS.accentBar} ` : '  '}목록 탐색
+            </Text>
+            <Text color={tokens.ink.ink4}>
+              {' '}
+              {GLYPHS.dot} {cursor + 1}/{menuItems.length}
+            </Text>
+          </Box>
+          <Box flexDirection="row" gap={1}>
+            <ActionButton
               tokens={tokens}
-              selected={actualIdx === listCursor}
-              primary={item.label}
-              secondary={item.description}
-              right={item.badge}
-              width={stageDims.stageWidth - 4}
+              label="카드"
+              onClick={() => setViewMode('cards')}
             />
-          );
-        })}
-      </Panel>
+            <ActionButton
+              tokens={tokens}
+              label="목록"
+              active
+              onClick={() => setViewMode('list')}
+            />
+          </Box>
+        </Box>
+
+        <Divider tokens={tokens} width={innerWidth} />
+
+        <Box flexDirection="column" flexGrow={1} overflow="hidden">
+          {visibleItems.map((item, idx) => {
+            const actualIdx = startIdx + idx;
+            return (
+              <ListRow
+                key={item.id}
+                tokens={tokens}
+                selected={!railFocused && actualIdx === cursor}
+                primary={item.label}
+                secondary={item.description}
+                right={item.badge}
+                width={innerWidth}
+                onClick={() => {
+                  setCursor(actualIdx);
+                  enterTarget(item.target);
+                }}
+              />
+            );
+          })}
+        </Box>
+      </ClickableBox>
     );
   };
 
-  // Context Inspector (Right panel on wide terminals when on World view)
+  // Context Inspector (Right surface panel on wide terminals when on World view)
   const renderInspector = (): ReactNode => {
     if (screen.kind !== 'world') return null;
 
-    const selectedEntry = viewMode === 'list' ? listItems[listCursor] : null;
+    const selectedEntry = menuItems[cursor] ?? null;
     const onlineMembers = liveOverview?.onlineMembers ?? [];
     const awayMembers = liveOverview?.awayMembers ?? [];
 
     return (
       <Box flexDirection="column" flexGrow={1}>
-        {viewMode === 'map' ? (
-          adjacent ? (
-            <Box flexDirection="column">
-              <Text bold color={tokens.accent.primary}>
-                [{adjacent.space.label}] {adjacent.space.title}
-              </Text>
-              <Text color={tokens.fg.secondary} wrap="wrap">
-                {adjacent.space.description}
-              </Text>
-              <Box marginTop={1}>
-                <StatusBadge tokens={tokens} tone="success" label="Enter로 즉시 입장" />
-              </Box>
-            </Box>
-          ) : (
-            <Box flexDirection="column">
-              <Text color={tokens.fg.secondary}>건물 문([문]) 근처로 이동하세요</Text>
-              <Text color={tokens.fg.muted}>또는 1-7 숫자키로 즉시 이동</Text>
-            </Box>
-          )
-        ) : selectedEntry ? (
+        {selectedEntry ? (
           <Box flexDirection="column">
             <Text bold color={tokens.accent.primary} wrap="truncate-end">
-              {selectedEntry.label}
+              {selectedEntry.shortcut ? `[${selectedEntry.shortcut}] ` : ''}
+              {selectedEntry.title}
             </Text>
-            <Text color={tokens.fg.secondary} wrap="wrap">
-              {selectedEntry.description}
-            </Text>
+            {selectedEntry.subtitle ? (
+              <Text color={tokens.ink.ink4}>{selectedEntry.subtitle}</Text>
+            ) : null}
             <Box marginTop={1}>
-              <StatusBadge tokens={tokens} tone="accent" label="Enter로 열기" />
+              <Text color={tokens.ink.ink2} wrap="wrap">
+                {selectedEntry.description}
+              </Text>
+            </Box>
+            <Box marginTop={1}>
+              <ClickableBox
+                onClick={() => enterTarget(selectedEntry.target)}
+                borderStyle="round"
+                borderColor={tokens.border.active}
+                borderBackgroundColor={tokens.surface.rail}
+                backgroundColor={tokens.surface.rail}
+                paddingX={1}
+                alignItems="center"
+              >
+                <Text bold color={tokens.accent.primary}>
+                  {GLYPHS.pointer} 입장하기 (Enter)
+                </Text>
+              </ClickableBox>
             </Box>
           </Box>
         ) : null}
 
         <Box marginTop={1}>
-          <Divider tokens={tokens} label="접속자" width={26} />
+          <Divider tokens={tokens} label="접속자" width={24} />
         </Box>
         {onlineMembers.length === 0 && awayMembers.length === 0 ? (
-          <Text color={tokens.fg.muted}>
+          <Text color={tokens.ink.ink3}>
             {GLYPHS.online} @{viewer.nickname} (현재 세션)
           </Text>
         ) : (
           <>
             {onlineMembers.slice(0, 6).map(m => (
               <Text key={m.memberId} color={tokens.status.success} wrap="truncate-end">
-                {GLYPHS.online} @{truncateByWidth(m.nickname, 20)}
+                {GLYPHS.online} @{truncateByWidth(m.nickname, 18)}
               </Text>
             ))}
             {awayMembers.slice(0, 3).map(m => (
               <Text key={m.memberId} color={tokens.status.warning} wrap="truncate-end">
-                {GLYPHS.away} @{truncateByWidth(m.nickname, 20)} (자리비움)
+                {GLYPHS.away} @{truncateByWidth(m.nickname, 18)} (자리비움)
               </Text>
             ))}
           </>
         )}
 
         <Box marginTop={1}>
-          <Divider tokens={tokens} label="단축키" width={26} />
+          <Divider tokens={tokens} label="조작" width={24} />
         </Box>
-        <Text color={tokens.fg.muted}>1-7 공간 즉시 점프</Text>
-        <Text color={tokens.fg.muted}>Ctrl+K 커맨드 팔레트</Text>
-        <Text color={tokens.fg.muted}>Tab 레일 포커스 전환</Text>
-        <Text color={tokens.fg.muted}>[ 레일 · i 인스펙터</Text>
+        <Text color={tokens.ink.ink4}>클릭 / Enter 입장</Text>
+        <Text color={tokens.ink.ink4}>1-7 공간 즉시 점프</Text>
+        <Text color={tokens.ink.ink4}>Ctrl+K 팔레트 · 테마</Text>
+        <Text color={tokens.ink.ink4}>[ 레일 · i 인스펙터</Text>
       </Box>
     );
   };
 
-  // Overlay modal: Command Palette or Help
+  // Overlay modal: Rounded Command Palette or Rounded Help Sheet
   const overlayNode = paletteOpen ? (
     <CommandPalette
       tokens={tokens}
@@ -1391,10 +1504,11 @@ export function WorldApp({
       justifyContent="center"
       width={columns}
       height={rows}
-      backgroundColor={tokens.bg.base}
+      backgroundColor={tokens.surface.canvas}
     >
       <Panel
         tokens={tokens}
+        variant="rounded"
         title="TERMINAL WORLD 조작 도움말"
         shortcut="?"
         focused
@@ -1403,23 +1517,22 @@ export function WorldApp({
         paddingY={1}
       >
         <Text bold color={tokens.accent.primary}>
-          워크벤치 전역 조작
+          마우스 & 키보드 메뉴 탐색
         </Text>
-        <Text color={tokens.fg.primary}>• 1~7 : 로비·카페·집중실·RoofTop·Living·OSS·모집 즉시 점프</Text>
-        <Text color={tokens.fg.primary}>• Ctrl+K : 커맨드 팔레트 열기 (어느 화면에서나 빠른 이동)</Text>
-        <Text color={tokens.fg.primary}>• Tab / [ : 좌측 공간 레일 포커스 전환 또는 접기/펼치기</Text>
-        <Text color={tokens.fg.primary}>• i : 우측 컨텍스트 인스펙터 표시 전환 (와이드 화면)</Text>
-        <Text color={tokens.fg.primary}>• m : 2.5D 월드맵 ↔ 목록 탐색 전환 (80×24는 목록 기본)</Text>
+        <Text color={tokens.ink.ink1}>• 마우스 클릭 / 스크롤 : 공간 카드·좌측 레일·버튼 직접 클릭 및 스크롤</Text>
+        <Text color={tokens.ink.ink1}>• 방향키 / hjkl + Enter : 공간 카드·목록 선택 및 입장 (Esc 복귀)</Text>
+        <Text color={tokens.ink.ink1}>• 1~7 : 로비·카페·집중실·RoofTop·Living·OSS·모집 즉시 점프</Text>
+        <Text color={tokens.ink.ink1}>• Ctrl+K : 커맨드 팔레트 & 실시간 테마 전환</Text>
         <Box marginTop={1}>
           <Text bold color={tokens.accent.primary}>
-            월드 & 계정
+            레이아웃 & 계정
           </Text>
         </Box>
-        <Text color={tokens.fg.primary}>• 방향키 / hjkl : 아바타 1타일 이동 또는 목록 선택</Text>
-        <Text color={tokens.fg.primary}>• Enter : 인접 공간 / 선택 공간 입장 (Esc 월드로 복귀)</Text>
-        <Text color={tokens.fg.primary}>• p : 내 개인공간 · a : 계정/보안 · g : 관리자 · Ctrl+C : 종료</Text>
+        <Text color={tokens.ink.ink1}>• m : 공간 카드 메뉴 ↔ 목록 탐색 전환</Text>
+        <Text color={tokens.ink.ink1}>• Tab / [ : 좌측 공간 레일 포커스·토글 · i : 우측 인스펙터 토글</Text>
+        <Text color={tokens.ink.ink1}>• p : 내 개인공간 · a : 계정/보안 · g : 관리자 · Ctrl+C : 종료</Text>
         <Box marginTop={1}>
-          <Text color={tokens.fg.muted}>Esc 또는 ? 를 누르면 도움말이 닫힙니다.</Text>
+          <Text color={tokens.ink.ink3}>Esc 또는 ? 를 누르면 도움말이 닫힙니다.</Text>
         </Box>
       </Panel>
     </Box>
@@ -1428,16 +1541,27 @@ export function WorldApp({
   const worldHints: KeyHint[] =
     screen.kind === 'world'
       ? [
-          { key: '1-7', label: '공간점프' },
-          { key: 'Tab', label: '레일' },
-          { key: 'm', label: viewMode === 'map' ? '목록' : '2.5D맵' },
-          { key: 'Enter', label: '입장' },
-          { key: 'Ctrl+K', label: '팔레트' },
-          { key: '?', label: '도움말' },
+          { key: '클릭/Enter', label: '입장' },
+          { key: '1-7', label: '점프' },
+          {
+            key: 'm',
+            label: viewMode === 'cards' ? '목록보기' : '카드보기',
+            onClick: () => setViewMode(prev => (prev === 'cards' ? 'list' : 'cards')),
+          },
+          {
+            key: 'Ctrl+K',
+            label: '팔레트',
+            onClick: () => setPaletteOpen(true),
+          },
+          {
+            key: '?',
+            label: '도움말',
+            onClick: () => setHelpVisible(true),
+          },
         ]
       : [
-          { key: 'Esc', label: '월드복귀' },
-          { key: 'Ctrl+K', label: '빠른이동' },
+          { key: 'Esc', label: '홈 메뉴', onClick: handleBackToWorld },
+          { key: 'Ctrl+K', label: '빠른이동', onClick: () => setPaletteOpen(true) },
           { key: 'Ctrl+C', label: '종료' },
         ];
 
@@ -1465,11 +1589,7 @@ export function WorldApp({
       inspectorVisible={inspectorVisible && screen.kind === 'world'}
       notice={statusNotice}
       keyHints={worldHints}
-      footerRight={
-        screen.kind === 'world' && viewMode === 'map'
-          ? `(${playerPos.x},${playerPos.y})`
-          : undefined
-      }
+      footerRight={screen.kind === 'world' ? `${cursor + 1}/${menuItems.length}` : undefined}
       overlay={overlayNode}
     >
       {renderMainStage()}

@@ -1,10 +1,15 @@
 import { useState } from 'react';
-import { Box, Text, useInput, usePaste } from 'ink';
+import { Box, Text, useInput, usePaste, useStdout } from 'ink';
 import type { AuthService, MemberRecord, SignupResult } from '../../core/auth-service.js';
 import { toServiceError } from '../../core/errors.js';
 import { inputActions } from '../../ui/Input.js';
 import { SecretInput } from '../components/SecretInput.js';
 import { getThemePalette, type ThemePalette } from '../components/Themes.js';
+import {
+  ClickableBox,
+  copyToTerminalClipboard,
+  usePauseMouseCapture,
+} from '../design/pointer.js';
 
 export type AuthGateMode = 'guest' | 'login' | 'signup' | 'recover';
 
@@ -111,8 +116,9 @@ function SingleLineField({
       <Text color={focused ? theme.accent : theme.muted}>{label}</Text>
       <Box
         width={width}
-        borderStyle="single"
+        borderStyle="round"
         borderColor={focused ? theme.accent : theme.border}
+        borderBackgroundColor={theme.background}
         paddingX={1}
       >
         <Text color={value ? theme.text : theme.muted}>
@@ -144,7 +150,12 @@ export function AuthGateScreen({
   const [error, setError] = useState('');
   const [signupReceipt, setSignupReceipt] = useState<SignupResult | null>(null);
   const [recoveryReceipt, setRecoveryReceipt] = useState<{ loginId: string; recoveryCode?: string } | null>(null);
+  const [copyNotice, setCopyNotice] = useState('');
+  const { stdout } = useStdout();
   const isCompact = height < 28;
+
+  // Pause terminal mouse capture while displaying a 1-time recovery code so users can freely drag-select it!
+  usePauseMouseCapture(Boolean(signupReceipt || recoveryReceipt));
 
   const fieldsForMode = (): string[] => {
     switch (mode) {
@@ -207,14 +218,28 @@ export function AuthGateScreen({
   useInput(
     (input, key) => {
       if (signupReceipt) {
+        if (input === 'c' || input === 'C') {
+          if (copyToTerminalClipboard(stdout, signupReceipt.recoveryCode)) {
+            setCopyNotice('✓ 복구 코드를 클립보드에 복사했습니다 (OSC 52)');
+          }
+          return;
+        }
         if (key.return || input === ' ') {
+          setCopyNotice('');
           onAuthenticated(signupReceipt.member);
         }
         return;
       }
 
       if (recoveryReceipt) {
+        if ((input === 'c' || input === 'C') && recoveryReceipt.recoveryCode) {
+          if (copyToTerminalClipboard(stdout, recoveryReceipt.recoveryCode)) {
+            setCopyNotice('✓ 새 복구 코드를 클립보드에 복사했습니다 (OSC 52)');
+          }
+          return;
+        }
         if (key.return || input === ' ') {
+          setCopyNotice('');
           setRecoveryReceipt(null);
           setMode('login');
           setFocusIdx(1);
@@ -281,8 +306,10 @@ export function AuthGateScreen({
       >
         <Box
           flexDirection="column"
-          borderStyle="double"
+          borderStyle="round"
           borderColor={theme.warning}
+          borderBackgroundColor={theme.background}
+          backgroundColor={theme.background}
           paddingX={2}
           paddingY={1}
         >
@@ -294,11 +321,23 @@ export function AuthGateScreen({
               1회성 32자리 계정 복구 코드 (이번 한 번만 표시됩니다 — 반드시 안전하게 보관하세요):
             </Text>
           </Box>
-          <Box marginTop={1} marginBottom={1} borderStyle="single" borderColor={theme.accent} paddingX={2}>
+          <Box
+            marginTop={1}
+            marginBottom={1}
+            borderStyle="round"
+            borderColor={theme.accent}
+            borderBackgroundColor={theme.background}
+            backgroundColor={theme.background}
+            paddingX={2}
+          >
             <Text bold color={theme.accent}>
               {signupReceipt.recoveryCode}
             </Text>
           </Box>
+          <Text color={theme.muted}>
+            마우스 드래그로 직접 복사하거나, c 키를 눌러 클립보드에 복사할 수 있습니다.
+          </Text>
+          {copyNotice ? <Text color={theme.success}>{copyNotice}</Text> : null}
           <Text color={theme.muted}>
             개인 공간 슬롯 #{signupReceipt.personalSpace.gridSlot + 1}이 자동 생성되었습니다.
           </Text>
@@ -323,8 +362,10 @@ export function AuthGateScreen({
       >
         <Box
           flexDirection="column"
-          borderStyle="double"
+          borderStyle="round"
           borderColor={theme.success}
+          borderBackgroundColor={theme.background}
+          backgroundColor={theme.background}
           paddingX={2}
           paddingY={1}
         >
@@ -341,11 +382,23 @@ export function AuthGateScreen({
                   새 1회성 32자리 계정 복구 코드 (이번 한 번만 표시됩니다):
                 </Text>
               </Box>
-              <Box marginTop={1} marginBottom={1} borderStyle="single" borderColor={theme.accent} paddingX={2}>
+              <Box
+                marginTop={1}
+                marginBottom={1}
+                borderStyle="round"
+                borderColor={theme.accent}
+                borderBackgroundColor={theme.background}
+                backgroundColor={theme.background}
+                paddingX={2}
+              >
                 <Text bold color={theme.accent}>
                   {recoveryReceipt.recoveryCode}
                 </Text>
               </Box>
+              <Text color={theme.muted}>
+                마우스 드래그로 직접 복사하거나, c 키를 눌러 클립보드에 복사할 수 있습니다.
+              </Text>
+              {copyNotice ? <Text color={theme.success}>{copyNotice}</Text> : null}
             </>
           ) : null}
           <Box marginTop={1}>
@@ -381,23 +434,29 @@ export function AuthGateScreen({
           const selected = item.id === mode;
           const isTabFocus = activeField === 'tabs' && selected;
           return (
-            <Text
+            <ClickableBox
               key={item.id}
-              bold={selected}
-              color={selected ? theme.accent : theme.muted}
-              inverse={isTabFocus}
+              onClick={() => switchMode(item.id)}
+              flexDirection="row"
             >
-              {` ${selected ? '◉' : '○'} [${idx + 1}] ${item.label} `}
-            </Text>
+              <Text
+                bold={selected}
+                color={selected ? theme.accent : theme.muted}
+                inverse={isTabFocus}
+              >
+                {` ${selected ? '◉' : '○'} [${idx + 1}] ${item.label} `}
+              </Text>
+            </ClickableBox>
           );
         })}
       </Box>
 
       <Box
         flexDirection="column"
-        borderStyle="bold"
+        borderStyle="round"
         borderColor={theme.accent}
-        backgroundColor={theme.panel}
+        borderBackgroundColor={theme.background}
+        backgroundColor={theme.background}
         paddingX={2}
         paddingY={1}
         flexGrow={1}
@@ -411,9 +470,11 @@ export function AuthGateScreen({
               글쓰기·방명록·채팅·집중 시간 기록에는 회원가입 또는 로그인이 필요합니다.
             </Text>
             <Box marginTop={1}>
-              <Text inverse={activeField === 'enter'} color={theme.accent}>
-                {' [게스트로 월드 둘러보기 (Enter)] '}
-              </Text>
+              <ClickableBox onClick={handleSubmit} flexDirection="row">
+                <Text inverse={activeField === 'enter'} color={theme.accent}>
+                  {' [게스트로 월드 둘러보기 (Enter)] '}
+                </Text>
+              </ClickableBox>
             </Box>
           </Box>
         )}
@@ -440,9 +501,11 @@ export function AuthGateScreen({
               />
             </Box>
             <Box marginTop={1}>
-              <Text inverse={activeField === 'submit'} color={theme.accent}>
-                {' [로그인 (Enter)] '}
-              </Text>
+              <ClickableBox onClick={handleSubmit} flexDirection="row">
+                <Text inverse={activeField === 'submit'} color={theme.accent}>
+                  {' [로그인 (Enter)] '}
+                </Text>
+              </ClickableBox>
             </Box>
           </Box>
         )}

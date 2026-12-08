@@ -78,7 +78,10 @@ export function CommandPalette({
 
   const modalWidth = Math.max(44, Math.min(72, width - 6));
   const maxVisible = Math.max(4, Math.min(12, height - 10));
-  const start = Math.max(0, Math.min(cursor - Math.floor(maxVisible / 2), Math.max(0, filtered.length - maxVisible)));
+  const start = Math.max(
+    0,
+    Math.min(cursor - Math.floor(maxVisible / 2), Math.max(0, filtered.length - maxVisible)),
+  );
   const visible = filtered.slice(start, start + maxVisible);
 
   return (
@@ -88,27 +91,30 @@ export function CommandPalette({
       justifyContent="center"
       width={width}
       height={height}
-      backgroundColor={tokens.bg.base}
+      backgroundColor={tokens.surface.canvas}
     >
       <Panel
         tokens={tokens}
+        variant="rounded"
         title="커맨드 팔레트"
         shortcut="Ctrl+K"
         rightMeta={`${filtered.length}/${commands.length}`}
         focused
         width={modalWidth}
+        paddingX={2}
+        paddingY={1}
       >
         <Box marginY={0}>
           <Text color={tokens.accent.primary} bold>
             {GLYPHS.pointer}{' '}
           </Text>
-          <Text color={query ? tokens.fg.primary : tokens.fg.muted}>
-            {query ? truncateByWidth(query, modalWidth - 8) : '공간 이름, 명령어, 단축키 검색...'}
+          <Text color={query ? tokens.ink.ink1 : tokens.ink.ink4}>
+            {query ? truncateByWidth(query, modalWidth - 10) : '공간 이름, 명령어, 테마 검색...'}
           </Text>
         </Box>
-        <Divider tokens={tokens} width={modalWidth - 4} />
+        <Divider tokens={tokens} width={modalWidth - 6} />
         {visible.length === 0 ? (
-          <Text color={tokens.fg.muted}>{GLYPHS.info} 일치하는 명령이 없습니다.</Text>
+          <Text color={tokens.ink.ink3}>{GLYPHS.info} 일치하는 명령이 없습니다.</Text>
         ) : (
           visible.map((cmd, idx) => {
             const actualIdx = start + idx;
@@ -120,14 +126,18 @@ export function CommandPalette({
                 primary={cmd.label}
                 secondary={cmd.description}
                 right={cmd.shortcut ? `[${cmd.shortcut}]` : cmd.category}
-                width={modalWidth - 4}
+                width={modalWidth - 6}
+                onClick={() => {
+                  onClose();
+                  cmd.onSelect();
+                }}
               />
             );
           })
         )}
-        <Divider tokens={tokens} width={modalWidth - 4} />
-        <Text color={tokens.fg.muted}>
-          ↑/↓ 이동 {GLYPHS.separator} Enter 실행 {GLYPHS.separator} Esc 닫기
+        <Divider tokens={tokens} width={modalWidth - 6} />
+        <Text color={tokens.ink.ink4}>
+          ↑/↓ 이동 · 클릭/Enter 실행 · Esc 닫기
         </Text>
       </Panel>
     </Box>

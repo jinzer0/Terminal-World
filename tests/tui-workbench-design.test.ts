@@ -158,7 +158,8 @@ test('Persistent Workbench renders SPACES rail, INSPECTOR, Ctrl+K palette, and 1
     const initialOut = term.output();
     assert.match(initialOut, /SPACES/);
     assert.match(initialOut, /INSPECTOR/);
-    assert.match(initialOut, /2\.5D MAP/);
+    assert.match(initialOut, /공간 카드/);
+    assert.match(initialOut, /╭/); // rounded card corners
     assert.match(initialOut, /@워크벤치/);
 
     // Press Ctrl+K -> Command Palette opens

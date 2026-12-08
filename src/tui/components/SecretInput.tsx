@@ -130,8 +130,9 @@ export function SecretInput({
   return (
     <Box
       width={width}
-      borderStyle="single"
+      borderStyle="round"
       borderColor={focused ? theme.accent : theme.border}
+      borderBackgroundColor={theme.background}
       paddingX={1}
     >
       {points.length === 0 && !focused ? (

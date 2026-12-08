@@ -1,10 +1,7 @@
 import type { ReactNode } from 'react';
 import { Box, Text } from 'ink';
-import {
-  GLYPHS,
-  truncateByWidth,
-  type SemanticTokens,
-} from './tokens.js';
+import { ClickableBox } from './pointer.js';
+import { GLYPHS, truncateByWidth, type SemanticTokens } from './tokens.js';
 
 export interface PanelProps {
   tokens: SemanticTokens;
@@ -13,6 +10,11 @@ export interface PanelProps {
   subtitle?: string;
   rightMeta?: string;
   focused?: boolean;
+  /**
+   * 'editorial' (default): borderless surface + left accent bar ▎ + hairline divider (no box-itis!)
+   * 'rounded': trendy rounded card/modal border (╭─╮ ╰─╯) for modals, cards, and standalone dialogs
+   */
+  variant?: 'editorial' | 'rounded';
   width?: number | string;
   height?: number | string;
   flexGrow?: number;
@@ -23,10 +25,9 @@ export interface PanelProps {
 }
 
 /**
- * Core Persistent Workbench panel.
- * Focused panels use Heavy borders (`bold`: ┏━┓) + accent header + ◉ indicator;
- * inactive panels use Light borders (`single`: ┌─┐) + muted header + ○ indicator.
- * Distinguishable even under NO_COLOR / monochrome terminals.
+ * Hybrid Workbench Panel:
+ * - Default 'editorial' variant eliminates box-itis using Surface Elevation + left accent bar (▎) + clean typography.
+ * - 'rounded' variant uses modern rounded corners (╭─╮ ╰─╯) for floating modals and cards.
  */
 export function Panel({
   tokens,
@@ -35,6 +36,7 @@ export function Panel({
   subtitle,
   rightMeta,
   focused = false,
+  variant = 'editorial',
   width,
   height,
   flexGrow,
@@ -43,16 +45,18 @@ export function Panel({
   paddingY = 0,
   children,
 }: PanelProps) {
-  const borderStyle = focused ? 'bold' : 'single';
-  const borderColor = focused ? tokens.border.active : tokens.border.inactive;
-  const headerColor = focused ? tokens.accent.primary : tokens.fg.secondary;
+  const isRounded = variant === 'rounded';
+  const headerColor = focused ? tokens.accent.primary : tokens.ink.ink2;
 
   return (
     <Box
       flexDirection="column"
-      borderStyle={borderStyle}
-      borderColor={borderColor}
-      backgroundColor={tokens.bg.surface}
+      borderStyle={isRounded ? 'round' : undefined}
+      borderColor={
+        isRounded ? (focused ? tokens.border.active : tokens.border.inactive) : undefined
+      }
+      borderBackgroundColor={isRounded ? tokens.surface.canvas : undefined}
+      backgroundColor={tokens.surface.canvas}
       width={width}
       height={height}
       flexGrow={flexGrow}
@@ -64,25 +68,148 @@ export function Panel({
       <Box justifyContent="space-between" marginBottom={0}>
         <Box>
           <Text bold={focused} color={headerColor}>
-            {focused ? GLYPHS.selected : GLYPHS.unselected}{' '}
+            {focused ? `${GLYPHS.accentBar} ` : '  '}
             {shortcut ? `[${shortcut}] ` : ''}
             {title}
           </Text>
           {subtitle ? (
-            <Text color={tokens.fg.muted}>
+            <Text color={tokens.ink.ink3}>
               {' '}
               {GLYPHS.dot} {subtitle}
             </Text>
           ) : null}
         </Box>
         {rightMeta ? (
-          <Text color={focused ? tokens.fg.secondary : tokens.fg.muted}>{rightMeta}</Text>
+          <Text color={focused ? tokens.ink.ink2 : tokens.ink.ink4}>{rightMeta}</Text>
         ) : null}
       </Box>
       <Box flexDirection="column" flexGrow={1} overflow="hidden">
         {children}
       </Box>
     </Box>
+  );
+}
+
+export interface SpaceCardProps {
+  tokens: SemanticTokens;
+  shortcut?: string;
+  title: string;
+  subtitle?: string;
+  description: string;
+  badge?: string;
+  selected: boolean;
+  width: number;
+  height?: number;
+  onClick?: () => void;
+}
+
+/**
+ * Interactive Rounded Space Card (╭─╮ ╰─╯) supporting both keyboard selection and mouse click.
+ */
+export function SpaceCard({
+  tokens,
+  shortcut,
+  title,
+  subtitle,
+  description,
+  badge,
+  selected,
+  width,
+  height = 6,
+  onClick,
+}: SpaceCardProps) {
+  const innerWidth = Math.max(12, width - 4);
+  const borderColor = selected ? tokens.border.active : tokens.border.inactive;
+
+  return (
+    <ClickableBox
+      onClick={onClick}
+      borderStyle="round"
+      borderColor={borderColor}
+      borderBackgroundColor={tokens.surface.canvas}
+      backgroundColor={tokens.surface.canvas}
+      width={width}
+      height={height}
+      paddingX={1}
+      justifyContent="space-between"
+      overflow="hidden"
+    >
+      <Box justifyContent="space-between">
+        <Text
+          bold={selected}
+          inverse={selected && tokens.noColor}
+          color={selected ? tokens.accent.primary : tokens.ink.ink1}
+          wrap="truncate-end"
+        >
+          {selected ? `${GLYPHS.pointer} ` : ''}
+          {shortcut ? `[${shortcut}] ` : ''}
+          {truncateByWidth(title, Math.max(8, innerWidth - (badge ? badge.length + 5 : 4)))}
+        </Text>
+        {badge ? (
+          <Text color={selected ? tokens.accent.primary : tokens.ink.ink3} wrap="truncate-end">
+            {badge}
+          </Text>
+        ) : null}
+      </Box>
+
+      <Box flexDirection="column" flexGrow={1} justifyContent="center">
+        <Text color={selected ? tokens.ink.ink2 : tokens.ink.ink3} wrap="truncate-end">
+          {truncateByWidth(description, innerWidth)}
+        </Text>
+        {subtitle ? (
+          <Text color={tokens.ink.ink4} wrap="truncate-end">
+            {truncateByWidth(subtitle, innerWidth)}
+          </Text>
+        ) : null}
+      </Box>
+
+      <Box justifyContent="space-between">
+        <Text color={selected ? tokens.accent.primary : tokens.ink.ink4} wrap="truncate-end">
+          {selected ? `${GLYPHS.accentBar} Enter / 클릭으로 입장` : '클릭 · Enter'}
+        </Text>
+      </Box>
+    </ClickableBox>
+  );
+}
+
+export interface ActionButtonProps {
+  tokens: SemanticTokens;
+  label: string;
+  shortcut?: string;
+  active?: boolean;
+  onClick?: () => void;
+}
+
+/**
+ * Compact clickable button/pill for HUD bars and toolbars.
+ */
+export function ActionButton({
+  tokens,
+  label,
+  shortcut,
+  active = false,
+  onClick,
+}: ActionButtonProps) {
+  return (
+    <ClickableBox
+      onClick={onClick}
+      flexDirection="row"
+      backgroundColor={active ? tokens.surface.active : undefined}
+      paddingX={1}
+    >
+      {shortcut ? (
+        <Text color={active ? tokens.accent.primary : tokens.ink.ink4} bold={active}>
+          {shortcut}{' '}
+        </Text>
+      ) : null}
+      <Text
+        bold={active}
+        inverse={active && tokens.noColor}
+        color={active ? tokens.accent.primary : tokens.ink.ink2}
+      >
+        {label}
+      </Text>
+    </ClickableBox>
   );
 }
 
@@ -116,7 +243,7 @@ export function StatusBadge({ tokens, tone, label, glyph }: StatusBadgeProps) {
             ? tokens.status.info
             : tone === 'accent'
               ? tokens.accent.primary
-              : tokens.fg.muted;
+              : tokens.ink.ink3;
 
   return (
     <Text color={color} bold={tone === 'accent' || tone === 'error'}>
@@ -128,6 +255,7 @@ export function StatusBadge({ tokens, tone, label, glyph }: StatusBadgeProps) {
 export interface KeyHint {
   key: string;
   label: string;
+  onClick?: () => void;
 }
 
 export interface KeyHintBarProps {
@@ -138,7 +266,35 @@ export interface KeyHintBarProps {
 }
 
 export function KeyHintBar({ tokens, hints, rightText, maxWidth }: KeyHintBarProps) {
-  const joined = hints.map(h => `${h.key} ${h.label}`).join(` ${GLYPHS.separator} `);
+  const hasInteractive = hints.some(h => Boolean(h.onClick));
+  if (hasInteractive) {
+    return (
+      <Box
+        justifyContent="space-between"
+        paddingX={1}
+        backgroundColor={tokens.surface.rail}
+        overflow="hidden"
+      >
+        <Box flexDirection="row" gap={1} overflow="hidden">
+          {hints.map(h => (
+            <ClickableBox key={`${h.key}-${h.label}`} onClick={h.onClick} flexDirection="row">
+              <Text color={tokens.accent.primary} bold>
+                {h.key}
+              </Text>
+              <Text color={tokens.ink.ink3}> {h.label}</Text>
+            </ClickableBox>
+          ))}
+        </Box>
+        {rightText ? (
+          <Text color={tokens.ink.ink4} wrap="truncate-end">
+            {rightText}
+          </Text>
+        ) : null}
+      </Box>
+    );
+  }
+
+  const joined = hints.map(h => `${h.key} ${h.label}`).join(`  ${GLYPHS.dot}  `);
   const displayLeft =
     maxWidth && maxWidth > 12
       ? truncateByWidth(joined, Math.max(10, maxWidth - (rightText ? rightText.length + 3 : 2)))
@@ -148,14 +304,14 @@ export function KeyHintBar({ tokens, hints, rightText, maxWidth }: KeyHintBarPro
     <Box
       justifyContent="space-between"
       paddingX={1}
-      backgroundColor={tokens.bg.elevated}
+      backgroundColor={tokens.surface.rail}
       overflow="hidden"
     >
-      <Text color={tokens.fg.secondary} wrap="truncate-end">
+      <Text color={tokens.ink.ink3} wrap="truncate-end">
         {displayLeft}
       </Text>
       {rightText ? (
-        <Text color={tokens.fg.muted} wrap="truncate-end">
+        <Text color={tokens.ink.ink4} wrap="truncate-end">
           {rightText}
         </Text>
       ) : null}
@@ -182,7 +338,7 @@ export function NoticeBanner({ tokens, tone, message }: NoticeBannerProps) {
   const icon = DEFAULT_TONE_GLYPH[tone];
 
   return (
-    <Box paddingX={1} backgroundColor={tokens.bg.elevated}>
+    <Box paddingX={1} backgroundColor={tokens.surface.card}>
       <Text color={color} bold={tone === 'error' || tone === 'warning'} wrap="truncate-end">
         {icon} {message}
       </Text>
@@ -198,11 +354,11 @@ export interface DividerProps {
 
 export function Divider({ tokens, label, width = 36 }: DividerProps) {
   if (!label) {
-    return <Text color={tokens.border.inactive}>{'─'.repeat(Math.max(4, width))}</Text>;
+    return <Text color={tokens.ink.ink5}>{'─'.repeat(Math.max(4, width))}</Text>;
   }
   const side = Math.max(2, width - label.length - 4);
   return (
-    <Text color={tokens.fg.muted} wrap="truncate-end">
+    <Text color={tokens.ink.ink4} wrap="truncate-end">
       ── {label} {'─'.repeat(side)}
     </Text>
   );
@@ -238,7 +394,7 @@ export function ProgressGauge({
 
   return (
     <Text color={color}>
-      [{`${'█'.repeat(filled)}${'░'.repeat(empty)}`}] {String(pct).padStart(3, ' ')}%
+      {`${'█'.repeat(filled)}${'░'.repeat(empty)}`} {String(pct).padStart(3, ' ')}%
       {label ? ` ${label}` : ''}
     </Text>
   );
@@ -269,11 +425,11 @@ export interface EmptyStateProps {
 export function EmptyState({ tokens, title, hint }: EmptyStateProps) {
   return (
     <Box flexDirection="column" paddingY={1}>
-      <Text color={tokens.fg.muted}>
+      <Text color={tokens.ink.ink3}>
         {GLYPHS.info} {title}
       </Text>
       {hint ? (
-        <Text color={tokens.fg.muted} dimColor>
+        <Text color={tokens.ink.ink4}>
           {'  '}
           {hint}
         </Text>
@@ -289,6 +445,7 @@ export interface ListRowProps {
   secondary?: string;
   right?: string;
   width?: number;
+  onClick?: () => void;
 }
 
 export function ListRow({
@@ -298,15 +455,21 @@ export function ListRow({
   secondary,
   right,
   width,
+  onClick,
 }: ListRowProps) {
-  const marker = selected ? `${GLYPHS.pointer} ` : '  ';
-  const textColor = selected ? tokens.accent.primary : tokens.fg.primary;
-  const bgColor = selected && !tokens.noColor ? tokens.bg.selected : undefined;
+  const marker = selected ? `${GLYPHS.accentBar} ` : '  ';
+  const textColor = selected ? tokens.accent.primary : tokens.ink.ink1;
+  const bgColor = selected && !tokens.noColor ? tokens.surface.active : undefined;
   const maxPrimary = width ? Math.max(10, width - (right ? right.length + 6 : 4)) : undefined;
   const renderedPrimary = maxPrimary ? truncateByWidth(primary, maxPrimary) : primary;
 
   return (
-    <Box justifyContent="space-between" backgroundColor={bgColor}>
+    <ClickableBox
+      onClick={onClick}
+      flexDirection="row"
+      justifyContent="space-between"
+      backgroundColor={bgColor}
+    >
       <Text
         bold={selected}
         inverse={selected && tokens.noColor}
@@ -318,10 +481,10 @@ export function ListRow({
         {secondary ? ` · ${secondary}` : ''}
       </Text>
       {right ? (
-        <Text color={selected ? tokens.fg.primary : tokens.fg.muted} wrap="truncate-end">
+        <Text color={selected ? tokens.ink.ink2 : tokens.ink.ink4} wrap="truncate-end">
           {right}
         </Text>
       ) : null}
-    </Box>
+    </ClickableBox>
   );
 }

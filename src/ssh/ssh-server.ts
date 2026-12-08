@@ -8,6 +8,7 @@ import type { AuthService } from '../core/auth-service.js';
 import type { GuestbookService } from '../core/guestbook-service.js';
 import type { ProfileService } from '../core/profile-service.js';
 import { WorldApp, type WorldAppProps } from '../tui/WorldApp.js';
+import { TuiMouseRoot } from '../tui/design/pointer.js';
 import { createTerminalInput, type TerminalStream } from '../ui/terminal-input.js';
 
 const { Server: Ssh2Server, utils: ssh2Utils } = ssh2;
@@ -293,8 +294,9 @@ export async function startSshServer(options: SshServerOptions): Promise<Running
           }
         });
 
+        const mouseEnabled = options.mouse ?? true;
         terminalInput = createTerminalInput(rawSource, {
-          mouse: options.mouse ?? false,
+          mouse: mouseEnabled,
           onEnd: cleanup,
           onError: err => {
             options.onSessionError?.(sessionId, err);
@@ -313,17 +315,24 @@ export async function startSshServer(options: SshServerOptions): Promise<Running
                 onExit: cleanup,
                 stdout,
               })
-            : createElement(WorldApp, {
-                authService: options.authService,
-                profileService: options.profileService,
-                guestbookService: options.guestbookService,
-                ...options.worldAppProps,
-                onSessionOpened: (sid: string | null) => {
-                  activePresenceSessionId = sid;
-                  options.worldAppProps?.onSessionOpened?.(sid);
+            : createElement(
+                TuiMouseRoot,
+                {
+                  input: terminalInput!.mouse,
+                  enabled: mouseEnabled,
                 },
-                onExit: cleanup,
-              });
+                createElement(WorldApp, {
+                  authService: options.authService,
+                  profileService: options.profileService,
+                  guestbookService: options.guestbookService,
+                  ...options.worldAppProps,
+                  onSessionOpened: (sid: string | null) => {
+                    activePresenceSessionId = sid;
+                    options.worldAppProps?.onSessionOpened?.(sid);
+                  },
+                  onExit: cleanup,
+                }),
+              );
 
           return createElement(
             SessionErrorBoundary,

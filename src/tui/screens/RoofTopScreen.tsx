@@ -284,10 +284,11 @@ export function RoofTopScreen({
           />
         ) : composing ? (
           <Box
-            borderStyle="bold"
+            borderStyle="round"
             borderColor={tokens.border.active}
+            borderBackgroundColor={tokens.surface.canvas}
             paddingX={1}
-            backgroundColor={tokens.bg.elevated}
+            backgroundColor={tokens.surface.canvas}
           >
             <Text color={tokens.accent.primary} bold>
               {GLYPHS.pointer}{' '}

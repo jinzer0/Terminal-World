@@ -274,9 +274,10 @@ export function OssDiscoveryScreen({
 
         {editingField && (
           <Box
-            borderStyle="bold"
+            borderStyle="round"
             borderColor={tokens.border.active}
-            backgroundColor={tokens.bg.elevated}
+            borderBackgroundColor={tokens.surface.canvas}
+            backgroundColor={tokens.surface.canvas}
             paddingX={1}
           >
             <Text color={tokens.accent.primary}>
@@ -444,8 +445,9 @@ function IssueDetailPane({
 
       <Box
         flexDirection="column"
-        borderStyle="single"
+        borderStyle="round"
         borderColor={tokens.border.inactive}
+        borderBackgroundColor={tokens.surface.canvas}
         paddingX={1}
       >
         <Text bold color={tokens.status.warning}>

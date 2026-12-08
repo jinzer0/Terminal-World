@@ -195,8 +195,9 @@ export function MultilineInput({
     <Box
       flexDirection="column"
       width={width}
-      borderStyle="single"
+      borderStyle="round"
       borderColor={focused ? theme.accent : theme.border}
+      borderBackgroundColor={theme.background}
       paddingX={1}
     >
       {value.length === 0 && !focused ? (

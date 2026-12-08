@@ -84,8 +84,9 @@ function TargetIdInput({
   return (
     <Box
       width={44}
-      borderStyle="single"
+      borderStyle="round"
       borderColor={focused ? theme.accent : theme.border}
+      borderBackgroundColor={theme.background}
       paddingX={1}
     >
       <Text color={value ? theme.text : theme.muted}>
@@ -387,6 +388,8 @@ export function AdminPanelScreen({
           flexDirection="column"
           borderStyle="round"
           borderColor={palette.accent}
+          borderBackgroundColor={palette.background}
+          backgroundColor={palette.background}
           paddingX={2}
           paddingY={1}
           gap={1}
@@ -439,6 +442,8 @@ export function AdminPanelScreen({
           flexDirection="column"
           borderStyle="round"
           borderColor={palette.border}
+          borderBackgroundColor={palette.background}
+          backgroundColor={palette.background}
           paddingX={2}
           paddingY={1}
           flexGrow={1}

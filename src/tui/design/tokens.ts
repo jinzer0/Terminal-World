@@ -5,6 +5,22 @@ export interface SemanticTokens {
   id: ServiceTheme;
   label: string;
   noColor: boolean;
+  /** 3-tier Surface Elevation Ladder (0: canvas -> 1: rail -> 2: card -> 3: active) */
+  surface: {
+    canvas: string | undefined;
+    rail: string | undefined;
+    card: string | undefined;
+    active: string | undefined;
+  };
+  /** 5-step Ink Ramp (1: brightest heading -> 5: faintest hairline) */
+  ink: {
+    ink1: string | undefined;
+    ink2: string | undefined;
+    ink3: string | undefined;
+    ink4: string | undefined;
+    ink5: string | undefined;
+  };
+  /** Legacy semantic aliases mapped to surface/ink for backwards compatibility */
   bg: {
     base: string | undefined;
     surface: string | undefined;
@@ -34,6 +50,12 @@ export interface SemanticTokens {
   };
 }
 
+export const SPACE = {
+  none: 0,
+  xs: 1,
+  sm: 2,
+} as const;
+
 export const GLYPHS = {
   online: '●',
   away: '◐',
@@ -41,6 +63,7 @@ export const GLYPHS = {
   selected: '◉',
   unselected: '○',
   pointer: '▸',
+  accentBar: '▎',
   pin: '◆',
   diamond: '◈',
   check: '✓',
@@ -48,6 +71,8 @@ export const GLYPHS = {
   warn: '⚠',
   info: 'ℹ',
   separator: '│',
+  hairlineV: '│',
+  hairlineH: '─',
   dot: '·',
   bullet: '•',
   timer: '⏱',
@@ -64,31 +89,38 @@ export const THEME_LABELS: Record<ServiceTheme, string> = {
   amber: '앰버',
 };
 
-const COLOR_TOKENS: Record<ServiceTheme, Omit<SemanticTokens, 'noColor'>> = {
-  // Warm Charcoal & Copper-Sand (anti-Tailwind obsidian ink)
+interface ThemeSeed {
+  id: ServiceTheme;
+  label: string;
+  surface: { canvas: string; rail: string; card: string; active: string };
+  ink: { ink1: string; ink2: string; ink3: string; ink4: string; ink5: string };
+  inverse: string;
+  accent: { primary: string; secondary: string };
+  status: { success: string; warning: string; error: string; info: string };
+}
+
+const THEME_SEEDS: Record<ServiceTheme, ThemeSeed> = {
+  // Warm Charcoal & Copper-Sand (anti-Tailwind obsidian editorial)
   dark: {
     id: 'dark',
     label: '다크',
-    bg: {
-      base: '#141413',
-      surface: '#1B1B19',
-      elevated: '#242320',
-      selected: '#2E2B25',
+    surface: {
+      canvas: '#121211',
+      rail: '#181816',
+      card: '#1F1E1C',
+      active: '#2A2722',
     },
-    fg: {
-      primary: '#EAE6DF',
-      secondary: '#B8B2A6',
-      muted: '#7A756B',
-      inverse: '#141413',
+    ink: {
+      ink1: '#EFECE6',
+      ink2: '#CEC9BF',
+      ink3: '#9C968B',
+      ink4: '#6E6960',
+      ink5: '#35332E',
     },
+    inverse: '#121211',
     accent: {
       primary: '#D98A4E',
       secondary: '#8FA89B',
-    },
-    border: {
-      active: '#D98A4E',
-      inactive: '#383631',
-      subtle: '#262521',
     },
     status: {
       success: '#8FB573',
@@ -101,26 +133,23 @@ const COLOR_TOKENS: Record<ServiceTheme, Omit<SemanticTokens, 'noColor'>> = {
   light: {
     id: 'light',
     label: '라이트',
-    bg: {
-      base: '#F5F2EB',
-      surface: '#FAF8F3',
-      elevated: '#EAE5DA',
-      selected: '#E3D9C6',
+    surface: {
+      canvas: '#F5F2EB',
+      rail: '#EDE9DF',
+      card: '#FAF8F3',
+      active: '#E4DAC8',
     },
-    fg: {
-      primary: '#1F1E1B',
-      secondary: '#4A4740',
-      muted: '#787368',
-      inverse: '#FAF8F3',
+    ink: {
+      ink1: '#1C1B18',
+      ink2: '#3D3A34',
+      ink3: '#686359',
+      ink4: '#8C867A',
+      ink5: '#CFC8BA',
     },
+    inverse: '#FAF8F3',
     accent: {
       primary: '#B85328',
       secondary: '#3E6B62',
-    },
-    border: {
-      active: '#B85328',
-      inactive: '#CFC8BA',
-      subtle: '#E2DCD0',
     },
     status: {
       success: '#3B7A57',
@@ -129,30 +158,27 @@ const COLOR_TOKENS: Record<ServiceTheme, Omit<SemanticTokens, 'noColor'>> = {
       info: '#356680',
     },
   },
-  // Authentic P1 Phosphor CRT (restrained VT100/IBM 5151)
+  // Authentic P1 Phosphor CRT
   green: {
     id: 'green',
     label: '그린',
-    bg: {
-      base: '#0A0F0C',
-      surface: '#0F1612',
-      elevated: '#15201A',
-      selected: '#1D3025',
+    surface: {
+      canvas: '#090E0B',
+      rail: '#0E1511',
+      card: '#131E18',
+      active: '#1B2E23',
     },
-    fg: {
-      primary: '#C8E6CE',
-      secondary: '#87B893',
-      muted: '#4E7358',
-      inverse: '#0A0F0C',
+    ink: {
+      ink1: '#D2ECD7',
+      ink2: '#9EC9A8',
+      ink3: '#6B9977',
+      ink4: '#466B50',
+      ink5: '#23382A',
     },
+    inverse: '#090E0B',
     accent: {
       primary: '#5FD38D',
       secondary: '#9AD9A8',
-    },
-    border: {
-      active: '#5FD38D',
-      inactive: '#263D2E',
-      subtle: '#18261D',
     },
     status: {
       success: '#5FD38D',
@@ -161,30 +187,27 @@ const COLOR_TOKENS: Record<ServiceTheme, Omit<SemanticTokens, 'noColor'>> = {
       info: '#76BDB0',
     },
   },
-  // Authentic P3 Amber CRT (Wyse/DEC VT220)
+  // Authentic P3 Amber CRT
   amber: {
     id: 'amber',
     label: '앰버',
-    bg: {
-      base: '#120E0A',
-      surface: '#19140E',
-      elevated: '#241C14',
-      selected: '#362819',
+    surface: {
+      canvas: '#110D09',
+      rail: '#18130D',
+      card: '#211A12',
+      active: '#332618',
     },
-    fg: {
-      primary: '#F0DEC2',
-      secondary: '#C9A775',
-      muted: '#7D6342',
-      inverse: '#120E0A',
+    ink: {
+      ink1: '#F4E4CA',
+      ink2: '#D4B586',
+      ink3: '#A68659',
+      ink4: '#735B3B',
+      ink5: '#3D2E1E',
     },
+    inverse: '#110D09',
     accent: {
       primary: '#E3A04B',
       secondary: '#C9844E',
-    },
-    border: {
-      active: '#E3A04B',
-      inactive: '#423221',
-      subtle: '#2B2015',
     },
     status: {
       success: '#A9BA6F',
@@ -204,46 +227,54 @@ export function resolveDesignTokens(
   options?: { noColor?: boolean },
 ): SemanticTokens {
   const noColor = options?.noColor ?? isNoColorEnv();
-  const base = COLOR_TOKENS[theme] ?? COLOR_TOKENS.dark;
+  const seed = THEME_SEEDS[theme] ?? THEME_SEEDS.dark;
 
   if (noColor) {
     return {
-      id: base.id,
-      label: base.label,
+      id: seed.id,
+      label: seed.label,
       noColor: true,
-      bg: {
-        base: undefined,
-        surface: undefined,
-        elevated: undefined,
-        selected: undefined,
+      surface: { canvas: undefined, rail: undefined, card: undefined, active: undefined },
+      ink: {
+        ink1: undefined,
+        ink2: undefined,
+        ink3: undefined,
+        ink4: undefined,
+        ink5: undefined,
       },
-      fg: {
-        primary: undefined,
-        secondary: undefined,
-        muted: undefined,
-        inverse: undefined,
-      },
-      accent: {
-        primary: undefined,
-        secondary: undefined,
-      },
-      border: {
-        active: undefined,
-        inactive: undefined,
-        subtle: undefined,
-      },
-      status: {
-        success: undefined,
-        warning: undefined,
-        error: undefined,
-        info: undefined,
-      },
+      bg: { base: undefined, surface: undefined, elevated: undefined, selected: undefined },
+      fg: { primary: undefined, secondary: undefined, muted: undefined, inverse: undefined },
+      accent: { primary: undefined, secondary: undefined },
+      border: { active: undefined, inactive: undefined, subtle: undefined },
+      status: { success: undefined, warning: undefined, error: undefined, info: undefined },
     };
   }
 
   return {
-    ...base,
+    id: seed.id,
+    label: seed.label,
     noColor: false,
+    surface: { ...seed.surface },
+    ink: { ...seed.ink },
+    bg: {
+      base: seed.surface.canvas,
+      surface: seed.surface.rail,
+      elevated: seed.surface.card,
+      selected: seed.surface.active,
+    },
+    fg: {
+      primary: seed.ink.ink1,
+      secondary: seed.ink.ink2,
+      muted: seed.ink.ink3,
+      inverse: seed.inverse,
+    },
+    accent: { ...seed.accent },
+    border: {
+      active: seed.accent.primary,
+      inactive: seed.ink.ink5,
+      subtle: seed.surface.card,
+    },
+    status: { ...seed.status },
   };
 }
 

@@ -1,12 +1,13 @@
 import type { ReactNode } from 'react';
 import { Box, Text } from 'ink';
+import { ClickableBox } from './pointer.js';
+import { KeyHintBar, NoticeBanner, type KeyHint } from './primitives.js';
 import {
   GLYPHS,
   resolveBreakpoint,
   truncateByWidth,
   type SemanticTokens,
 } from './tokens.js';
-import { KeyHintBar, NoticeBanner, Panel, type KeyHint } from './primitives.js';
 
 export interface RailNavItem {
   id: string;
@@ -16,6 +17,7 @@ export interface RailNavItem {
   active: boolean;
   disabled?: boolean;
   dividerBefore?: boolean;
+  onActivate?: () => void;
 }
 
 export interface TopHudInfo {
@@ -49,7 +51,7 @@ export interface WorkbenchShellProps {
 }
 
 export const RAIL_WIDTH = 22;
-export const INSPECTOR_WIDTH = 30;
+export const INSPECTOR_WIDTH = 28;
 
 export function computeStageDimensions(
   columns: number,
@@ -75,6 +77,12 @@ export function computeStageDimensions(
   };
 }
 
+/**
+ * Direction C Hybrid Workbench Shell:
+ * - Zero Box-itis: Left Surface Rail, Editorial Main Stage, and Right Inspector
+ *   are separated by Surface Elevation (rail vs canvas) and subtle spacing rather than nested boxes.
+ * - Full Mouse + Keyboard interactivity on rail entries and footer actions.
+ */
 export function WorkbenchShell({
   tokens,
   width,
@@ -99,7 +107,7 @@ export function WorkbenchShell({
         flexDirection="column"
         width={width}
         height={height}
-        backgroundColor={tokens.bg.base}
+        backgroundColor={tokens.surface.canvas}
       >
         {overlay}
       </Box>
@@ -122,55 +130,80 @@ export function WorkbenchShell({
   if (typeof hud.guestCount === 'number' && hud.guestCount > 0) {
     presenceParts.push(`${GLYPHS.offline} ${hud.guestCount}`);
   }
-  const presenceSummary = presenceParts.join(' ');
+  const presenceSummary = presenceParts.join('  ');
 
-  const leftHud = `${GLYPHS.diamond} TERMINAL WORLD ${GLYPHS.dot} ${hud.viewBadge}`;
+  const leftHud = `${GLYPHS.diamond} TERMINAL WORLD  ${GLYPHS.dot}  ${hud.viewBadge}`;
   const rightHudParts = [
     presenceSummary,
     hud.focusTimerText ? `${GLYPHS.timer} ${hud.focusTimerText}` : '',
     `@${hud.nickname}${hud.isGuest ? '(게스트)' : ''}`,
     `[${hud.themeLabel}]`,
   ].filter(Boolean);
-  const rightHud = rightHudParts.join(` ${GLYPHS.separator} `);
+  const rightHud = rightHudParts.join(`  ${GLYPHS.dot}  `);
 
   const renderRailContent = () => (
-    <Box flexDirection="column" flexGrow={1}>
+    <Box
+      flexDirection="column"
+      width={RAIL_WIDTH}
+      height={bodyHeight}
+      backgroundColor={tokens.surface.rail}
+      paddingX={1}
+      paddingY={1}
+      flexShrink={0}
+      overflow="hidden"
+    >
+      <Box justifyContent="space-between" marginBottom={1}>
+        <Text bold color={railFocused ? tokens.accent.primary : tokens.ink.ink3}>
+          {railFocused ? `${GLYPHS.accentBar} ` : '  '}SPACES
+        </Text>
+        <Text color={tokens.ink.ink4}>[</Text>
+      </Box>
+
       {railItems.map((item, idx) => {
         const isCursor = railFocused && idx === railCursor;
+        const highlighted = isCursor || item.active;
         const color = item.disabled
-          ? tokens.fg.muted
-          : isCursor || item.active
+          ? tokens.ink.ink4
+          : highlighted
             ? tokens.accent.primary
-            : tokens.fg.primary;
+            : tokens.ink.ink2;
         const bgColor =
           isCursor && !tokens.noColor
-            ? tokens.bg.selected
+            ? tokens.surface.active
             : item.active && !tokens.noColor
-              ? tokens.bg.elevated
+              ? tokens.surface.card
               : undefined;
 
         return (
           <Box key={item.id} flexDirection="column">
             {item.dividerBefore ? (
-              <Text color={tokens.border.inactive}>{'─'.repeat(RAIL_WIDTH - 4)}</Text>
+              <Box marginY={0}>
+                <Text color={tokens.ink.ink5}>{'─'.repeat(RAIL_WIDTH - 2)}</Text>
+              </Box>
             ) : null}
-            <Box justifyContent="space-between" backgroundColor={bgColor}>
+            <ClickableBox
+              enabled={!item.disabled}
+              onClick={item.onActivate}
+              flexDirection="row"
+              justifyContent="space-between"
+              backgroundColor={bgColor}
+            >
               <Text
-                bold={item.active || isCursor}
+                bold={highlighted}
                 inverse={isCursor && tokens.noColor}
                 dimColor={item.disabled}
                 color={color}
                 wrap="truncate-end"
               >
-                {item.active ? GLYPHS.selected : isCursor ? GLYPHS.pointer : ' '}[{item.shortcut}]{' '}
-                {truncateByWidth(item.label, RAIL_WIDTH - 10)}
+                {item.active ? GLYPHS.accentBar : isCursor ? GLYPHS.pointer : ' '} {item.shortcut}{' '}
+                {truncateByWidth(item.label, RAIL_WIDTH - 9)}
               </Text>
               {item.badge ? (
-                <Text color={tokens.fg.muted} wrap="truncate-end">
+                <Text color={highlighted ? tokens.accent.primary : tokens.ink.ink4}>
                   {item.badge}
                 </Text>
               ) : null}
-            </Box>
+            </ClickableBox>
           </Box>
         );
       })}
@@ -182,57 +215,56 @@ export function WorkbenchShell({
       flexDirection="column"
       width={width}
       height={height}
-      backgroundColor={tokens.bg.base}
+      backgroundColor={tokens.surface.canvas}
     >
       {/* Top Persistent HUD Bar */}
       <Box
         justifyContent="space-between"
-        paddingX={1}
-        backgroundColor={tokens.bg.elevated}
+        paddingX={2}
+        backgroundColor={tokens.surface.rail}
         overflow="hidden"
       >
         <Text bold color={tokens.accent.primary} wrap="truncate-end">
           {truncateByWidth(leftHud, Math.max(24, Math.floor(width * 0.52)))}
         </Text>
-        <Text color={tokens.fg.secondary} wrap="truncate-end">
+        <Text color={tokens.ink.ink2} wrap="truncate-end">
           {truncateByWidth(rightHud, Math.max(20, Math.floor(width * 0.46)))}
         </Text>
       </Box>
 
-      {/* Main Workbench Body */}
+      {/* Main Workbench Body (Surface Elevation, no outer boxes) */}
       <Box flexDirection="row" width={width} height={bodyHeight} overflow="hidden">
-        {showRail || showNarrowDrawer ? (
-          <Panel
-            tokens={tokens}
-            title="SPACES"
-            shortcut="["
-            focused={railFocused}
-            width={RAIL_WIDTH}
-            height={bodyHeight}
-            flexShrink={0}
-            paddingX={1}
-          >
-            {renderRailContent()}
-          </Panel>
-        ) : null}
+        {showRail || showNarrowDrawer ? renderRailContent() : null}
 
-        <Box flexDirection="column" flexGrow={1} height={bodyHeight} overflow="hidden">
+        <Box
+          flexDirection="column"
+          flexGrow={1}
+          height={bodyHeight}
+          backgroundColor={tokens.surface.canvas}
+          overflow="hidden"
+        >
           {children}
         </Box>
 
         {showInspector ? (
-          <Panel
-            tokens={tokens}
-            title={inspectorTitle}
-            shortcut="i"
-            focused={false}
+          <Box
+            flexDirection="column"
             width={INSPECTOR_WIDTH}
             height={bodyHeight}
-            flexShrink={0}
+            backgroundColor={tokens.surface.rail}
             paddingX={1}
+            paddingY={1}
+            flexShrink={0}
+            overflow="hidden"
           >
+            <Box justifyContent="space-between" marginBottom={1}>
+              <Text bold color={tokens.ink.ink3}>
+                {inspectorTitle}
+              </Text>
+              <Text color={tokens.ink.ink4}>i</Text>
+            </Box>
             {inspector}
-          </Panel>
+          </Box>
         ) : null}
       </Box>
 

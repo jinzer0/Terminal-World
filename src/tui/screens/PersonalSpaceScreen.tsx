@@ -61,6 +61,7 @@ function InlineLineInput({
   placeholder,
   width,
   borderColor,
+  backgroundColor,
   textColor,
   mutedColor,
 }: {
@@ -70,6 +71,7 @@ function InlineLineInput({
   placeholder: string;
   width: number;
   borderColor: string;
+  backgroundColor?: string;
   textColor: string;
   mutedColor: string;
 }) {
@@ -101,7 +103,7 @@ function InlineLineInput({
   );
 
   return (
-    <Box width={width} borderStyle="single" borderColor={borderColor} paddingX={1}>
+    <Box width={width} borderStyle="round" borderColor={borderColor} borderBackgroundColor={backgroundColor} paddingX={1}>
       <Text color={value ? textColor : mutedColor}>
         {value || placeholder}
         {focused ? '_' : ''}
@@ -416,6 +418,7 @@ export function PersonalSpaceScreen({
             placeholder="현재 상태를 입력하세요"
             width={editorWidth}
             borderColor={activeField === 'status' ? palette.accent : palette.border}
+          backgroundColor={palette.background}
             textColor={palette.text}
             mutedColor={palette.muted}
           />
@@ -444,6 +447,7 @@ export function PersonalSpaceScreen({
             placeholder="TypeScript, Node.js, SQLite"
             width={editorWidth}
             borderColor={activeField === 'stack' ? palette.accent : palette.border}
+          backgroundColor={palette.background}
             textColor={palette.text}
             mutedColor={palette.muted}
           />
@@ -458,6 +462,7 @@ export function PersonalSpaceScreen({
             placeholder="https://github.com/..."
             width={editorWidth}
             borderColor={activeField === 'url' ? palette.accent : palette.border}
+          backgroundColor={palette.background}
             textColor={palette.text}
             mutedColor={palette.muted}
           />
@@ -538,11 +543,21 @@ export function PersonalSpaceScreen({
           marginTop={1}
           borderStyle="round"
           borderColor={palette.border}
+          borderBackgroundColor={palette.background}
+          backgroundColor={palette.background}
           paddingX={1}
           flexDirection="column"
         >
           <Box gap={2}>
-            <Box flexDirection="column" width={42} borderStyle="single" borderColor={palette.border} paddingX={1}>
+            <Box
+              flexDirection="column"
+              width={42}
+              borderStyle="round"
+              borderColor={palette.border}
+              borderBackgroundColor={palette.background}
+              backgroundColor={palette.background}
+              paddingX={1}
+            >
               {artLines.slice(0, 6).map((line, i) => (
                 <Text key={i} color={palette.text}>
                   {line || ' '}
@@ -602,8 +617,10 @@ export function PersonalSpaceScreen({
           </Text>
           <Box
             flexDirection="column"
-            borderStyle="single"
+            borderStyle="round"
             borderColor={palette.border}
+            borderBackgroundColor={palette.background}
+            backgroundColor={palette.background}
             paddingX={1}
             flexGrow={1}
           >
