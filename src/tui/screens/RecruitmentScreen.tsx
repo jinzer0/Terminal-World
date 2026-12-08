@@ -10,7 +10,6 @@ import type {
   RecruitmentState,
   RecruitmentType,
 } from '../../core/recruitment-service.js';
-import type { ServiceTheme } from '../../service/validation.js';
 import { ConfirmDialog } from '../components/ConfirmDialog.js';
 import { ClickableBox, ModalBackdrop } from '../design/pointer.js';
 import {
@@ -22,6 +21,8 @@ import {
   ListRow,
   NoticeBanner,
   Panel,
+  PillButton,
+  PillTag,
   SectionHeader,
   StatusBadge,
 } from '../design/primitives.js';
@@ -30,17 +31,19 @@ import {
   dropLastGrapheme,
   GLYPHS,
   LAYOUT,
+  padByWidth,
   resolveDesignTokens,
   sanitizeDisplayText,
   sliceByWidth,
   splitGraphemes,
   truncateByWidth,
+  type TuiThemeId,
 } from '../design/tokens.js';
 
 export interface RecruitmentScreenProps {
   recruitmentService: RecruitmentService;
   currentMember: MemberRecord | null;
-  theme?: ServiceTheme;
+  theme?: TuiThemeId;
   width?: number;
   height?: number;
   active?: boolean;
@@ -140,6 +143,47 @@ function formatError(err: unknown): string {
 function cycleNext<T>(list: T[], current: T): T {
   const idx = list.indexOf(current);
   return list[(idx + 1) % list.length]!;
+}
+
+function formatRecruitmentType(type: RecruitmentType): string {
+  switch (type) {
+    case 'project':
+      return '프로젝트';
+    case 'contest':
+      return '공모전';
+    case 'hackathon':
+      return '해커톤';
+  }
+}
+
+function fitSkillChips(
+  skills: readonly string[],
+  noSkillRequired: boolean,
+  maxBudget: number,
+): { chips: Array<{ label: string; tone: 'accent' | 'muted' }> } {
+  if (noSkillRequired) {
+    return { chips: [{ label: '기술 무관', tone: 'muted' }] };
+  }
+  if (skills.length === 0) {
+    return { chips: [{ label: '미지정', tone: 'muted' }] };
+  }
+  const chips: Array<{ label: string; tone: 'accent' | 'muted' }> = [];
+  let used = 0;
+  for (let i = 0; i < skills.length; i++) {
+    const raw = skills[i]!;
+    const remaining = skills.length - (i + 1);
+    const extraReserve = remaining > 0 ? displayWidth(`+${remaining}`) + 3 : 0;
+    const clipped = truncateByWidth(raw, Math.max(4, maxBudget - 2));
+    const chipWidth = displayWidth(clipped) + 2;
+    const gapWidth = chips.length > 0 ? 1 : 0;
+    if (chips.length > 0 && used + gapWidth + chipWidth + extraReserve > maxBudget) {
+      chips.push({ label: `+${skills.length - i}`, tone: 'muted' });
+      break;
+    }
+    chips.push({ label: clipped, tone: 'accent' });
+    used += gapWidth + chipWidth;
+  }
+  return { chips };
 }
 
 export function RecruitmentScreen({
@@ -678,21 +722,22 @@ export function RecruitmentScreen({
         <Box flexDirection="column" flexGrow={1} overflow="hidden">
           <Box justifyContent="space-between" overflow="hidden">
             <Text bold color={tokens.accent.primary} wrap="truncate-end">
-              {truncateByWidth(previewItem.title, Math.max(10, previewInnerWidth - 10))}
+              {truncateByWidth(previewItem.title, Math.max(8, previewInnerWidth - 20))}
             </Text>
-            <StatusBadge
-              tokens={tokens}
-              tone={previewItem.recruitmentState === 'open' ? 'success' : 'muted'}
-              label={previewItem.recruitmentState === 'open' ? '모집중' : '마감'}
-            />
+            <Box flexDirection="row" gap={1} flexShrink={0}>
+              <PillTag
+                tokens={tokens}
+                tone="accent"
+                label={formatRecruitmentType(previewItem.recruitmentType)}
+              />
+              <StatusBadge
+                tokens={tokens}
+                tone={previewItem.recruitmentState === 'open' ? 'success' : 'muted'}
+                label={previewItem.recruitmentState === 'open' ? '모집중' : '마감'}
+              />
+            </Box>
           </Box>
           <Divider tokens={tokens} width={previewInnerWidth} />
-          <KeyValueRow
-            tokens={tokens}
-            label="유형"
-            value={previewItem.recruitmentType}
-            maxWidth={previewInnerWidth}
-          />
           <KeyValueRow
             tokens={tokens}
             label="진행"
@@ -705,16 +750,18 @@ export function RecruitmentScreen({
             value={previewItem.roles.join(', ') || '-'}
             maxWidth={previewInnerWidth}
           />
-          <KeyValueRow
-            tokens={tokens}
-            label="기술"
-            value={
-              previewItem.noSkillRequired
-                ? '기술 무관'
-                : previewItem.requiredSkills.join(', ') || '-'
-            }
-            maxWidth={previewInnerWidth}
-          />
+          <Box flexDirection="row" gap={1} overflow="hidden">
+            <Box flexShrink={0}>
+              <Text color={tokens.ink.ink3}>{padByWidth('기술', 10)} </Text>
+            </Box>
+            {fitSkillChips(
+              previewItem.requiredSkills,
+              previewItem.noSkillRequired,
+              Math.max(10, previewInnerWidth - 12),
+            ).chips.map((chip, idx) => (
+              <PillTag key={`${chip.label}-${idx}`} tokens={tokens} tone={chip.tone} label={chip.label} />
+            ))}
+          </Box>
           <KeyValueRow
             tokens={tokens}
             label="기간/시간"
@@ -797,7 +844,7 @@ export function RecruitmentScreen({
               <ActionButton
                 tokens={tokens}
                 shortcut="1"
-                label={`유형:${typeFilter ?? '전체'}`}
+                label={`유형:${typeFilter ? formatRecruitmentType(typeFilter) : '전체'}`}
                 onClick={() => setTypeFilter(prev => cycleNext(TYPE_CYCLE, prev))}
               />
               <ActionButton
@@ -825,10 +872,11 @@ export function RecruitmentScreen({
                   setView('bookmarks');
                 }}
               />
-              <ActionButton
+              <PillButton
                 tokens={tokens}
                 shortcut="w"
-                label="작성"
+                label="새 모집글"
+                primary
                 onClick={() => {
                   if (!currentMember) {
                     setStatusMessage('');
@@ -869,7 +917,7 @@ export function RecruitmentScreen({
                         key={item.id}
                         tokens={tokens}
                         selected={actualIdx === selectedIndex}
-                        primary={`${item.isBookmarked ? `${GLYPHS.pin} ` : ''}[${item.recruitmentType}] ${item.title}`}
+                        primary={`${item.isBookmarked ? `${GLYPHS.pin} ` : ''}[${formatRecruitmentType(item.recruitmentType)}] ${item.title}`}
                         secondary={`${item.participationMode}${item.region ? `(${item.region})` : ''}`}
                         right={item.recruitmentState === 'open' ? '모집중' : '마감'}
                         width={splitMode ? listColWidth - 2 : width - 4}
@@ -884,10 +932,35 @@ export function RecruitmentScreen({
               </ClickableBox>
               {splitMode ? renderPreviewPane(searchListVisibleCount) : null}
             </Box>
-            <Box marginTop={1} overflow="hidden">
+            <Box marginTop={1} flexDirection="row" justifyContent="space-between" gap={1} overflow="hidden">
+              <Box flexDirection="row" gap={1} flexShrink={0}>
+                <PillButton
+                  tokens={tokens}
+                  shortcut="Enter"
+                  label="상세보기"
+                  primary
+                  onClick={() => {
+                    const target = items[selectedIndex];
+                    if (target) openDetailForItem(target.id, 'search');
+                  }}
+                />
+                <PillButton
+                  tokens={tokens}
+                  shortcut="w"
+                  label="새 모집글"
+                  onClick={() => {
+                    if (!currentMember) {
+                      setStatusMessage('');
+                      setErrorMessage('로그인한 회원만 모집글을 작성할 수 있어요.');
+                      return;
+                    }
+                    resetCreateForm();
+                    setView('create');
+                  }}
+                />
+              </Box>
               <Text color={tokens.ink.ink4} wrap="truncate-end">
-                1/2/3 필터 {GLYPHS.separator} ↑↓ 선택 {GLYPHS.separator} Enter 상세 {GLYPHS.separator} b 북마크{' '}
-                {GLYPHS.separator} m 저장목록 {GLYPHS.separator} w 작성 {GLYPHS.separator} Esc 복귀
+                1/2/3 필터 {GLYPHS.separator} ↑↓ 선택 {GLYPHS.separator} b 북마크 {GLYPHS.separator} m 저장목록 {GLYPHS.separator} Esc 복귀
               </Text>
             </Box>
           </Box>
@@ -939,6 +1012,16 @@ export function RecruitmentScreen({
               {splitMode ? renderPreviewPane(bookmarksListVisibleCount) : null}
             </Box>
             <Box marginTop={1} flexDirection="row" gap={1} overflow="hidden">
+              <PillButton
+                tokens={tokens}
+                shortcut="Enter"
+                label="상세보기"
+                primary
+                onClick={() => {
+                  const target = bookmarks[selectedIndex];
+                  if (target) openDetailForItem(target.id, 'bookmarks');
+                }}
+              />
               <ActionButton
                 tokens={tokens}
                 shortcut="m/Esc"
@@ -946,7 +1029,7 @@ export function RecruitmentScreen({
                 onClick={() => setView('search')}
               />
               <Text color={tokens.ink.ink4} wrap="truncate-end">
-                ↑↓ 선택 {GLYPHS.separator} Enter 상세 {GLYPHS.separator} b 저장해제
+                ↑↓ 선택 {GLYPHS.separator} b 저장해제
               </Text>
             </Box>
           </Box>
@@ -956,17 +1039,23 @@ export function RecruitmentScreen({
           <Box flexDirection="column" width={detailReadingWidth} flexGrow={1} overflow="hidden">
             <Box justifyContent="space-between" overflow="hidden">
               <Text color={tokens.accent.primary} bold wrap="truncate-end">
-                {truncateByWidth(selectedDetail.title, Math.max(16, detailReadingWidth - 12))}
+                {truncateByWidth(selectedDetail.title, Math.max(12, detailReadingWidth - 22))}
               </Text>
-              <StatusBadge
-                tokens={tokens}
-                tone={selectedDetail.recruitmentState === 'open' ? 'success' : 'muted'}
-                label={selectedDetail.recruitmentState === 'open' ? '모집 중' : '마감'}
-              />
+              <Box flexDirection="row" gap={1} flexShrink={0}>
+                <PillTag
+                  tokens={tokens}
+                  tone="accent"
+                  label={formatRecruitmentType(selectedDetail.recruitmentType)}
+                />
+                <StatusBadge
+                  tokens={tokens}
+                  tone={selectedDetail.recruitmentState === 'open' ? 'success' : 'muted'}
+                  label={selectedDetail.recruitmentState === 'open' ? '모집 중' : '마감'}
+                />
+              </Box>
             </Box>
             <Text color={tokens.ink.ink3} wrap="truncate-end">
-              작성자: @{selectedDetail.authorNickname} {GLYPHS.dot} 유형: {selectedDetail.recruitmentType}{' '}
-              {GLYPHS.dot} 마감(UTC): {selectedDetail.deadlineAt}
+              작성자: @{selectedDetail.authorNickname} {GLYPHS.dot} 마감(UTC): {selectedDetail.deadlineAt}
             </Text>
             <Divider tokens={tokens} width={detailReadingWidth} />
             <KeyValueRow
@@ -981,16 +1070,18 @@ export function RecruitmentScreen({
               value={selectedDetail.roles.join(', ')}
               maxWidth={detailReadingWidth}
             />
-            <KeyValueRow
-              tokens={tokens}
-              label="필요 기술"
-              value={
-                selectedDetail.noSkillRequired
-                  ? '기술 무관'
-                  : selectedDetail.requiredSkills.join(', ')
-              }
-              maxWidth={detailReadingWidth}
-            />
+            <Box flexDirection="row" gap={1} overflow="hidden">
+              <Box flexShrink={0}>
+                <Text color={tokens.ink.ink3}>{padByWidth('필요 기술', 10)} </Text>
+              </Box>
+              {fitSkillChips(
+                selectedDetail.requiredSkills,
+                selectedDetail.noSkillRequired,
+                Math.max(12, detailReadingWidth - 12),
+              ).chips.map((chip, idx) => (
+                <PillTag key={`${chip.label}-${idx}`} tokens={tokens} tone={chip.tone} label={chip.label} />
+              ))}
+            </Box>
             <KeyValueRow
               tokens={tokens}
               label="기간/시간"
@@ -1136,12 +1227,11 @@ export function RecruitmentScreen({
                 label="항목이동"
                 onClick={() => setFieldIndex(prev => (prev + 1) % CREATE_FIELDS.length)}
               />
-              <ActionButton
+              <PillButton
                 tokens={tokens}
                 shortcut="Ctrl+S"
                 label="게시"
-                tone="accent"
-                active
+                primary
                 onClick={submitCreateForm}
               />
               <ActionButton

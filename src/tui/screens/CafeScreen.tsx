@@ -9,7 +9,6 @@ import type {
   PostRecord,
 } from '../../core/board-service.js';
 import { ServiceError } from '../../core/errors.js';
-import type { ServiceTheme } from '../../service/validation.js';
 import { ConfirmDialog } from '../components/ConfirmDialog.js';
 import { ClickableBox, ModalBackdrop } from '../design/pointer.js';
 import {
@@ -20,7 +19,8 @@ import {
   ListRow,
   NoticeBanner,
   Panel,
-  SectionHeader,
+  PillButton,
+  PillTag,
 } from '../design/primitives.js';
 import {
   displayWidth,
@@ -32,13 +32,14 @@ import {
   sliceByWidth,
   splitGraphemes,
   truncateByWidth,
+  type TuiThemeId,
 } from '../design/tokens.js';
 
 export interface CafeScreenProps {
   boardService: BoardService;
   currentMember: MemberRecord | null;
   initialBoardId?: string;
-  theme?: ServiceTheme;
+  theme?: TuiThemeId;
   width?: number;
   height?: number;
   active?: boolean;
@@ -229,7 +230,7 @@ export function CafeScreen({
   );
 
   const hasBanner = Boolean(errorMessage || statusMessage);
-  const postsVisibleCount = Math.max(3, height - 4 - (hasBanner ? 1 : 0));
+  const postsVisibleCount = Math.max(3, height - 5 - (hasBanner ? 1 : 0));
   const postsWindow = computeScrollWindow(posts.length, postIndex, postsVisibleCount);
 
   const detailReadingWidth = Math.min(LAYOUT.maxReadingWidth, Math.max(20, width - 4));
@@ -691,11 +692,16 @@ export function CafeScreen({
           <Panel
             tokens={tokens}
             title="CAFE · 게시판"
-            rightMeta={`${boards.length}개`}
             focused={mode === 'boards'}
             width={splitBoards ? boardRailWidth : undefined}
             flexGrow={splitBoards ? 0 : 1}
           >
+            <Box justifyContent="space-between" overflow="hidden">
+              <Text color={tokens.ink.ink3} wrap="truncate-end">
+                커뮤니티 공간
+              </Text>
+              <PillTag tokens={tokens} tone="accent" label={`게시판 ${boards.length}개`} />
+            </Box>
             <Box flexDirection="column" flexGrow={1} overflow="hidden">
               {boards.map((board, idx) => (
                 <ListRow
@@ -734,13 +740,18 @@ export function CafeScreen({
             tokens={tokens}
             title={activeBoard.name}
             subtitle={activeBoard.id}
-            rightMeta={`${previewPosts.length}건 미리보기`}
             focused={false}
             flexGrow={1}
           >
-            <Text color={tokens.ink.ink2} wrap="truncate-end">
-              {activeBoard.description}
-            </Text>
+            <Box justifyContent="space-between" overflow="hidden">
+              <Text color={tokens.ink.ink2} wrap="truncate-end">
+                {activeBoard.description}
+              </Text>
+              <Box flexDirection="row" gap={1} flexShrink={0}>
+                <PillTag tokens={tokens} tone="muted" label={activeBoard.id} />
+                <PillTag tokens={tokens} tone="accent" label={`글 ${previewPosts.length}건`} />
+              </Box>
+            </Box>
             <Divider
               tokens={tokens}
               label="최신 게시글 (최대 5건)"
@@ -772,11 +783,11 @@ export function CafeScreen({
               )}
             </Box>
             <Box marginTop={1} flexDirection="row" gap={1} overflow="hidden">
-              <ActionButton
+              <PillButton
                 tokens={tokens}
                 shortcut="Enter/→"
                 label="글목록"
-                tone="accent"
+                primary
                 onClick={() => setMode('posts')}
               />
               {activeBoard.id === 'recruitment' && onOpenRecruitment ? (
@@ -804,6 +815,16 @@ export function CafeScreen({
             focused
             flexGrow={1}
           >
+            <Box justifyContent="space-between" overflow="hidden">
+              <Text color={tokens.ink.ink3} wrap="truncate-end">
+                {activeBoard.description}
+              </Text>
+              <PillTag
+                tokens={tokens}
+                tone="accent"
+                label={`게시글 ${posts.length}건${hasMore ? '+' : ''}`}
+              />
+            </Box>
             <ClickableBox
               flexDirection="column"
               height={postsVisibleCount}
@@ -843,10 +864,11 @@ export function CafeScreen({
               )}
             </ClickableBox>
             <Box marginTop={1} flexDirection="row" gap={1} overflow="hidden">
-              <ActionButton
+              <PillButton
                 tokens={tokens}
                 shortcut="w"
                 label="글쓰기"
+                primary
                 onClick={openCreatePost}
               />
               {hasMore ? (
@@ -894,9 +916,15 @@ export function CafeScreen({
             focused
             flexGrow={1}
           >
-            <Text color={tokens.ink.ink3} wrap="truncate-end">
-              작성 시각: {detail.createdAt}
-            </Text>
+            <Box justifyContent="space-between" overflow="hidden">
+              <Text color={tokens.ink.ink3} wrap="truncate-end">
+                작성 시각: {detail.createdAt}
+              </Text>
+              <Box flexDirection="row" gap={1} flexShrink={0}>
+                {activeBoard ? <PillTag tokens={tokens} tone="muted" label={activeBoard.name} /> : null}
+                <PillTag tokens={tokens} tone="accent" label={`댓글 ${detail.comments.length}개`} />
+              </Box>
+            </Box>
             <Divider tokens={tokens} width={Math.max(20, detailReadingWidth)} />
             <Box
               flexDirection="column"
@@ -917,15 +945,19 @@ export function CafeScreen({
                 </Text>
               ) : null}
             </Box>
-            <SectionHeader
-              tokens={tokens}
-              title={`댓글 (${detail.comments.length})`}
-              meta={
-                detail.comments.length > 0
-                  ? `↑↓ 댓글 · ${commentsWindow.positionLabel}`
-                  : undefined
-              }
-            />
+            <Box justifyContent="space-between" overflow="hidden">
+              <Box flexDirection="row" gap={1}>
+                <Text bold color={tokens.ink.ink2}>
+                  댓글
+                </Text>
+                <PillTag tokens={tokens} tone="accent" label={`${detail.comments.length}개`} />
+              </Box>
+              {detail.comments.length > 0 ? (
+                <Text color={tokens.ink.ink4} wrap="truncate-end">
+                  ↑↓ 댓글 · {commentsWindow.positionLabel}
+                </Text>
+              ) : null}
+            </Box>
             <ClickableBox
               flexDirection="column"
               height={commentsVisibleCount}
@@ -961,10 +993,11 @@ export function CafeScreen({
               )}
             </ClickableBox>
             <Box flexDirection="row" gap={1} overflow="hidden">
-              <ActionButton
+              <PillButton
                 tokens={tokens}
                 shortcut="c"
-                label="댓글"
+                label="댓글 작성"
+                primary
                 onClick={openCreateComment}
               />
               {canEditPost ? (
@@ -1106,12 +1139,11 @@ export function CafeScreen({
                 label="필드 전환"
                 onClick={() => setFormField(prev => (prev === 'title' ? 'body' : 'title'))}
               />
-              <ActionButton
+              <PillButton
                 tokens={tokens}
                 shortcut="Ctrl+S"
                 label="저장"
-                tone="accent"
-                active
+                primary
                 onClick={submitPostForm}
               />
               <ActionButton
@@ -1145,12 +1177,11 @@ export function CafeScreen({
               ))}
             </Box>
             <Box marginTop={1} flexDirection="row" gap={1} overflow="hidden">
-              <ActionButton
+              <PillButton
                 tokens={tokens}
                 shortcut="Ctrl+S"
                 label="저장"
-                tone="accent"
-                active
+                primary
                 onClick={submitCommentForm}
               />
               <ActionButton

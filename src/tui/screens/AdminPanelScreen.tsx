@@ -9,7 +9,6 @@ import type {
   ReportReviewState,
   ReportTargetKind,
 } from '../../core/moderation-service.js';
-import type { ServiceTheme } from '../../service/validation.js';
 import { inputActions } from '../../ui/Input.js';
 import { ConfirmDialog } from '../components/ConfirmDialog.js';
 import { MultilineInput } from '../components/MultilineInput.js';
@@ -25,6 +24,7 @@ import {
   ListRow,
   NoticeBanner,
   Panel,
+  PillButton,
   SectionHeader,
   StatusBadge,
   TabBar,
@@ -39,6 +39,7 @@ import {
   sliceByWidth,
   truncateByWidth,
   type SemanticTokens,
+  type TuiThemeId,
 } from '../design/tokens.js';
 
 export interface AdminPanelScreenProps {
@@ -48,7 +49,7 @@ export interface AdminPanelScreenProps {
   width?: number;
   height?: number;
   active?: boolean;
-  theme?: ThemePalette | ServiceTheme;
+  theme?: ThemePalette | TuiThemeId;
   tokens?: SemanticTokens;
   onBack: () => void;
 }
@@ -69,7 +70,7 @@ const DIRECT_FIELDS: readonly DirectFocus[] = ['kind', 'targetId', 'reason', 'su
 const TARGET_KINDS: readonly ReportTargetKind[] = ['post', 'comment', 'guestbook', 'chat'];
 const CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]/gu;
 
-function resolveTokens(theme?: ThemePalette | ServiceTheme, provided?: SemanticTokens): SemanticTokens {
+function resolveTokens(theme?: ThemePalette | TuiThemeId, provided?: SemanticTokens): SemanticTokens {
   if (provided) return provided;
   if (!theme) return resolveDesignTokens('dark');
   if (typeof theme === 'string') return resolveDesignTokens(theme);
@@ -81,7 +82,6 @@ function TargetIdInput({
   onChange,
   focused,
   width,
-  compact = false,
   tokens,
   onFocus,
 }: {
@@ -152,35 +152,18 @@ function TargetIdInput({
     );
   };
 
-  if (compact) {
-    return (
-      <ClickableBox
-        onClick={onFocus}
-        flexDirection="row"
-        width={width}
-        backgroundColor={focused && !tokens.noColor ? tokens.surface.active : tokens.surface.card}
-        paddingX={1}
-        overflow="hidden"
-      >
-        <Text color={focused ? tokens.accent.primary : tokens.ink.ink4} bold={focused}>
-          {focused ? `${GLYPHS.accentBar} ` : '  '}
-        </Text>
-        {renderInner()}
-      </ClickableBox>
-    );
-  }
-
   return (
     <ClickableBox
       onClick={onFocus}
+      flexDirection="row"
       width={width}
-      borderStyle="round"
-      borderColor={focused ? tokens.border.active : tokens.border.inactive}
-      borderBackgroundColor={tokens.surface.canvas}
-      backgroundColor={tokens.surface.canvas}
+      backgroundColor={focused && !tokens.noColor ? tokens.surface.active : tokens.surface.card}
       paddingX={1}
       overflow="hidden"
     >
+      <Text color={focused ? tokens.accent.primary : tokens.ink.ink4} bold={focused}>
+        {focused ? `${GLYPHS.accentBar} ` : '  '}
+      </Text>
       {renderInner()}
     </ClickableBox>
   );
@@ -630,13 +613,13 @@ export function AdminPanelScreen({
               onSaveShortcut={submitReviewForm}
             />
           </Box>
-          <Box marginTop={isCompact ? 1 : 0}>
-            <ActionButton
+          <Box marginTop={isCompact ? 1 : 0} flexDirection="row">
+            <PillButton
               tokens={t}
               shortcut="Enter / Ctrl+S"
               label="검토 확정"
-              active={reviewFocus === 'submit'}
-              tone={reviewOutcome === 'deleted' ? 'danger' : 'accent'}
+              primary
+              focused={reviewFocus === 'submit'}
               onClick={submitReviewForm}
             />
           </Box>
@@ -835,13 +818,13 @@ export function AdminPanelScreen({
                   onSaveShortcut={submitDirectDeleteForm}
                 />
               </Box>
-              <Box marginTop={isCompact ? 1 : 0}>
-                <ActionButton
+              <Box marginTop={isCompact ? 1 : 0} flexDirection="row">
+                <PillButton
                   tokens={t}
                   shortcut="Enter / Ctrl+S"
                   label="관리자 삭제 실행"
-                  active={directFocus === 'submit'}
-                  tone="danger"
+                  primary
+                  focused={directFocus === 'submit'}
                   onClick={submitDirectDeleteForm}
                 />
               </Box>
