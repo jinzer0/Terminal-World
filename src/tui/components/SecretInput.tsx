@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react';
 import { Box, Text, useInput, usePaste } from 'ink';
 import { inputActions } from '../../ui/Input.js';
-import { getThemePalette, type ThemePalette } from './Themes.js';
+import { ClickableBox } from '../design/pointer.js';
+import { GLYPHS, resolveDesignTokens, truncateByWidth, type SemanticTokens } from '../design/tokens.js';
+import type { ThemePalette } from './Themes.js';
 
 export interface SecretInputProps {
   value: string;
@@ -12,7 +14,10 @@ export interface SecretInputProps {
   width?: number;
   maskChar?: string;
   maxLength?: number;
+  compact?: boolean;
+  tokens?: SemanticTokens;
   theme?: ThemePalette;
+  onFocus?: () => void;
   onSubmit?: () => void;
   onEscape?: () => void;
 }
@@ -32,10 +37,14 @@ export function SecretInput({
   width = 36,
   maskChar = '*',
   maxLength = 64,
-  theme = getThemePalette('dark'),
+  compact = false,
+  tokens,
+  theme,
+  onFocus,
   onSubmit,
   onEscape,
 }: SecretInputProps) {
+  const t = tokens ?? resolveDesignTokens(theme?.id ?? 'dark');
   const [cursor, setCursor] = useState(() => Array.from(value).length);
   const points = Array.from(value);
   const clampedCursor = Math.max(0, Math.min(cursor, points.length));
@@ -118,7 +127,7 @@ export function SecretInput({
     { isActive: focused && !disabled },
   );
 
-  const visibleCols = Math.max(4, width - 4);
+  const visibleCols = Math.max(4, width - (compact ? 4 : 4));
   const masked = maskChar.repeat(points.length);
   const windowStart = Math.max(0, clampedCursor - visibleCols + 1);
   const shownMask = masked.slice(windowStart, windowStart + visibleCols);
@@ -127,27 +136,62 @@ export function SecretInput({
   const current = shownMask[relCursor] ?? ' ';
   const after = shownMask.slice(relCursor + 1);
 
+  const renderContent = () => {
+    if (points.length === 0 && !focused) {
+      return (
+        <Text color={t.ink.ink4} wrap="truncate-end">
+          {truncateByWidth(placeholder, visibleCols)}
+        </Text>
+      );
+    }
+    if (!focused) {
+      return (
+        <Text color={t.ink.ink1} wrap="truncate-end">
+          {shownMask}
+        </Text>
+      );
+    }
+    return (
+      <Box>
+        <Text color={t.ink.ink1}>{before}</Text>
+        <Text inverse color={t.accent.primary}>
+          {current}
+        </Text>
+        <Text color={t.ink.ink1}>{after}</Text>
+      </Box>
+    );
+  };
+
+  if (compact) {
+    return (
+      <ClickableBox
+        onClick={onFocus}
+        flexDirection="row"
+        width={width}
+        backgroundColor={focused && !t.noColor ? t.surface.active : t.surface.card}
+        paddingX={1}
+        overflow="hidden"
+      >
+        <Text color={focused ? t.accent.primary : t.ink.ink4} bold={focused}>
+          {focused ? `${GLYPHS.accentBar} ` : '  '}
+        </Text>
+        {renderContent()}
+      </ClickableBox>
+    );
+  }
+
   return (
-    <Box
+    <ClickableBox
+      onClick={onFocus}
       width={width}
       borderStyle="round"
-      borderColor={focused ? theme.accent : theme.border}
-      borderBackgroundColor={theme.background}
+      borderColor={focused ? t.border.active : t.border.inactive}
+      borderBackgroundColor={t.surface.canvas}
+      backgroundColor={t.surface.canvas}
       paddingX={1}
+      overflow="hidden"
     >
-      {points.length === 0 && !focused ? (
-        <Text color={theme.muted}>{placeholder}</Text>
-      ) : (
-        <Box>
-          <Text color={theme.text}>{before}</Text>
-          {focused ? (
-            <Text inverse color={theme.accent}>
-              {current}
-            </Text>
-          ) : null}
-          <Text color={theme.text}>{after}</Text>
-        </Box>
-      )}
-    </Box>
+      {renderContent()}
+    </ClickableBox>
   );
 }

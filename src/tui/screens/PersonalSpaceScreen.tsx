@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Box, Text, useInput, usePaste } from 'ink';
 import { toServiceError } from '../../core/errors.js';
 import {
@@ -16,7 +16,31 @@ import { inputActions } from '../../ui/Input.js';
 import { ConfirmDialog } from '../components/ConfirmDialog.js';
 import { MultilineInput } from '../components/MultilineInput.js';
 import { PreviewPane } from '../components/PreviewPane.js';
-import { getThemePalette, THEME_LABELS, THEME_ORDER } from '../components/Themes.js';
+import { ClickableBox } from '../design/pointer.js';
+import {
+  ActionButton,
+  computeScrollWindow,
+  Divider,
+  EmptyState,
+  KeyHintBar,
+  KeyValueRow,
+  ListRow,
+  NoticeBanner,
+  Panel,
+  SectionHeader,
+  type KeyHint,
+} from '../design/primitives.js';
+import {
+  displayWidth,
+  dropLastGrapheme,
+  GLYPHS,
+  resolveDesignTokens,
+  sliceByWidth,
+  THEME_LABELS,
+  THEME_ORDER,
+  truncateByWidth,
+  type SemanticTokens,
+} from '../design/tokens.js';
 
 export interface SpaceViewer {
   isGuest: boolean;
@@ -33,6 +57,7 @@ export interface PersonalSpaceScreenProps {
   mode?: 'space' | 'archived';
   width: number;
   height: number;
+  active?: boolean;
   onBack: () => void;
   onReportTarget?: (targetKind: 'guestbook', targetId: string) => void;
 }
@@ -55,31 +80,46 @@ const EDIT_FIELDS: readonly EditField[] = [
 const CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]/gu;
 
 function InlineLineInput({
+  label,
   value,
   onChange,
   focused,
   placeholder,
   width,
-  borderColor,
-  backgroundColor,
-  textColor,
-  mutedColor,
+  maxLength,
+  compact = false,
+  tokens,
+  onFocus,
 }: {
+  label: string;
   value: string;
   onChange: (next: string) => void;
   focused: boolean;
   placeholder: string;
   width: number;
-  borderColor: string;
-  backgroundColor?: string;
-  textColor: string;
-  mutedColor: string;
+  maxLength?: number;
+  compact?: boolean;
+  tokens: SemanticTokens;
+  onFocus?: () => void;
 }) {
+  const appendText = (chunk: string) => {
+    const clean = chunk.replace(CONTROL_CHARS, '').normalize('NFC');
+    if (!clean) return;
+    if (maxLength === undefined) {
+      onChange(value + clean);
+      return;
+    }
+    const currentLen = Array.from(value).length;
+    const remaining = Math.max(0, maxLength - currentLen);
+    if (remaining <= 0) return;
+    const clipped = Array.from(clean).slice(0, remaining).join('');
+    if (clipped) onChange(value + clipped);
+  };
+
   usePaste(
     pasted => {
       if (!focused) return;
-      const clean = pasted.replace(CONTROL_CHARS, '').normalize('NFC');
-      if (clean) onChange(value + clean);
+      appendText(pasted);
     },
     { isActive: focused },
   );
@@ -89,25 +129,109 @@ function InlineLineInput({
       if (!focused) return;
       for (const action of inputActions(input, key)) {
         if (action.kind === 'backspace' || action.kind === 'delete') {
-          const pts = Array.from(value);
-          if (pts.length > 0) onChange(pts.slice(0, -1).join(''));
+          if (value.length > 0) {
+            onChange(dropLastGrapheme(value));
+          }
           return;
         }
         if (action.kind === 'text') {
-          const clean = action.text.replace(CONTROL_CHARS, '').normalize('NFC');
-          if (clean) onChange(value + clean);
+          appendText(action.text);
         }
       }
     },
     { isActive: focused },
   );
 
+  if (compact) {
+    const labelText = `${label}: `;
+    const labelCols = displayWidth(labelText) + 3;
+    const innerCols = Math.max(8, width - labelCols - 2);
+    const valWidth = displayWidth(value);
+    const clippedVal =
+      valWidth > innerCols - (focused ? 1 : 0)
+        ? sliceByWidth(
+            value,
+            Math.max(0, valWidth - (innerCols - (focused ? 1 : 0))),
+            innerCols - (focused ? 1 : 0),
+          )
+        : value;
+
+    return (
+      <ClickableBox
+        onClick={onFocus}
+        flexDirection="row"
+        width={width}
+        backgroundColor={focused && !tokens.noColor ? tokens.surface.active : tokens.surface.card}
+        paddingX={1}
+        overflow="hidden"
+      >
+        <Text color={focused ? tokens.accent.primary : tokens.ink.ink3} bold={focused}>
+          {focused ? `${GLYPHS.accentBar} ` : '  '}
+          {labelText}
+        </Text>
+        {!value && !focused ? (
+          <Text color={tokens.ink.ink4} wrap="truncate-end">
+            {truncateByWidth(placeholder, innerCols)}
+          </Text>
+        ) : (
+          <Box overflow="hidden">
+            <Text color={tokens.ink.ink1} wrap="truncate-end">
+              {clippedVal}
+            </Text>
+            {focused ? (
+              <Text inverse color={tokens.accent.primary}>
+                {' '}
+              </Text>
+            ) : null}
+          </Box>
+        )}
+      </ClickableBox>
+    );
+  }
+
+  const innerCols = Math.max(8, width - 4);
+  const valWidth = displayWidth(value);
+  const clippedVal =
+    valWidth > innerCols - (focused ? 1 : 0)
+      ? sliceByWidth(
+          value,
+          Math.max(0, valWidth - (innerCols - (focused ? 1 : 0))),
+          innerCols - (focused ? 1 : 0),
+        )
+      : value;
+
   return (
-    <Box width={width} borderStyle="round" borderColor={borderColor} borderBackgroundColor={backgroundColor} paddingX={1}>
-      <Text color={value ? textColor : mutedColor}>
-        {value || placeholder}
-        {focused ? '_' : ''}
+    <Box flexDirection="column">
+      <Text color={focused ? tokens.accent.primary : tokens.ink.ink3} bold={focused} wrap="truncate-end">
+        {truncateByWidth(label, width)}
       </Text>
+      <ClickableBox
+        onClick={onFocus}
+        width={width}
+        borderStyle="round"
+        borderColor={focused ? tokens.border.active : tokens.border.inactive}
+        borderBackgroundColor={tokens.surface.canvas}
+        backgroundColor={tokens.surface.canvas}
+        paddingX={1}
+        overflow="hidden"
+      >
+        {!value && !focused ? (
+          <Text color={tokens.ink.ink4} wrap="truncate-end">
+            {truncateByWidth(placeholder, innerCols)}
+          </Text>
+        ) : (
+          <Box overflow="hidden">
+            <Text color={tokens.ink.ink1} wrap="truncate-end">
+              {clippedVal}
+            </Text>
+            {focused ? (
+              <Text inverse color={tokens.accent.primary}>
+                {' '}
+              </Text>
+            ) : null}
+          </Box>
+        )}
+      </ClickableBox>
     </Box>
   );
 }
@@ -120,6 +244,7 @@ export function PersonalSpaceScreen({
   mode = 'space',
   width,
   height,
+  active = true,
   onBack,
   onReportTarget,
 }: PersonalSpaceScreenProps) {
@@ -167,7 +292,10 @@ export function PersonalSpaceScreen({
     reload();
   }, [spaceIdentifier, mode]);
 
-  const palette = getThemePalette(detail?.personalSpace.colorTheme ?? 'dark');
+  const tokens = useMemo(
+    () => resolveDesignTokens(detail?.personalSpace.colorTheme ?? 'dark'),
+    [detail?.personalSpace.colorTheme],
+  );
   const isOwner = Boolean(!isArchived && detail && !viewer.isGuest && viewer.memberId === detail.member.id);
   const selectedEntry = entries[cursor] ?? null;
 
@@ -180,6 +308,7 @@ export function PersonalSpaceScreen({
       viewer.memberId &&
       (selectedEntry.authorMemberId === viewer.memberId || viewer.role === 'admin'),
   );
+  const canReportSelected = Boolean(!isArchived && selectedEntry && !viewer.isGuest && onReportTarget);
 
   const buildDraftPatch = () => ({
     currentStatus: draftStatus,
@@ -269,6 +398,18 @@ export function PersonalSpaceScreen({
     }
   };
 
+  const startWriteGuestbook = () => {
+    if (isArchived) return;
+    if (viewer.isGuest || !viewer.memberId) {
+      setError('게스트는 방명록을 작성할 수 없습니다. 로그인 후 이용해 주세요.');
+      return;
+    }
+    setGbDraft('');
+    setEditingEntryId(null);
+    setError('');
+    setSubView('write-gb');
+  };
+
   useInput(
     (input, key) => {
       if (subView === 'delete-gb') return;
@@ -310,7 +451,11 @@ export function PersonalSpaceScreen({
         if (key.return) {
           if (currentField === 'preview') handlePreviewProfile();
           else if (currentField === 'save') handleSaveProfile();
-          else if (currentField === 'cancel') setSubView('browse');
+          else if (currentField === 'cancel') {
+            setSubView('browse');
+            setError('');
+            setNotice('프로필 편집을 취소했습니다.');
+          }
         }
         return;
       }
@@ -346,14 +491,7 @@ export function PersonalSpaceScreen({
         return;
       }
       if (input === 'w' && !isArchived) {
-        if (viewer.isGuest || !viewer.memberId) {
-          setError('게스트는 방명록을 작성할 수 없습니다. 로그인 후 이용해 주세요.');
-          return;
-        }
-        setGbDraft('');
-        setEditingEntryId(null);
-        setError('');
-        setSubView('write-gb');
+        startWriteGuestbook();
         return;
       }
       if (input === 'u' && canEditSelected && selectedEntry) {
@@ -368,12 +506,15 @@ export function PersonalSpaceScreen({
         setSubView('delete-gb');
         return;
       }
-      if (input === 'r' && selectedEntry && !viewer.isGuest && onReportTarget) {
-        onReportTarget('guestbook', selectedEntry.id);
+      if (input === 'r' && canReportSelected && selectedEntry) {
+        onReportTarget?.('guestbook', selectedEntry.id);
       }
     },
-    { isActive: true },
+    { isActive: active },
   );
+
+  const innerWidth = Math.max(24, width - 4);
+  const isCompact = height < 28;
 
   if (subView === 'preview-profile' && previewResult) {
     return (
@@ -381,12 +522,26 @@ export function PersonalSpaceScreen({
         flexDirection="column"
         width={width}
         height={height}
-        backgroundColor={palette.background}
-        padding={1}
+        backgroundColor={tokens.surface.canvas}
+        paddingX={1}
+        overflow="hidden"
       >
         <PreviewPane preview={previewResult} width={Math.min(76, width - 2)} />
-        <Box marginTop={1}>
-          <Text color={palette.muted}>Enter 저장 확정 · Esc/p 편집 화면으로 복귀</Text>
+        <Box marginTop={1} gap={2} flexDirection="row">
+          <ActionButton
+            tokens={tokens}
+            shortcut="Enter"
+            label="저장 확정"
+            active
+            tone="accent"
+            onClick={handleSaveProfile}
+          />
+          <ActionButton
+            tokens={tokens}
+            shortcut="Esc/p"
+            label="편집 화면으로 복귀"
+            onClick={() => setSubView('edit-profile')}
+          />
         </Box>
       </Box>
     );
@@ -394,268 +549,448 @@ export function PersonalSpaceScreen({
 
   if (subView === 'edit-profile') {
     const activeField = EDIT_FIELDS[editFieldIdx]!;
-    const editorWidth = Math.min(72, Math.max(40, width - 6));
+    const editorWidth = Math.min(72, Math.max(36, innerWidth));
+    const compactLineFields = height < 37;
+    const multilineVisible = isCompact ? 3 : 6;
+    const editHints: KeyHint[] = [
+      { key: 'Tab', label: '항목 이동' },
+      { key: 'Ctrl+S', label: '저장', onClick: handleSaveProfile },
+      { key: 'Esc', label: '취소', onClick: () => setSubView('browse') },
+    ];
+
     return (
-      <Box
-        flexDirection="column"
+      <Panel
+        tokens={tokens}
+        variant="editorial"
+        title="프로필 · 개인 공간 편집"
+        subtitle={`@${detail?.member.nickname ?? viewer.nickname}`}
+        rightMeta="Tab 이동 · Ctrl+S 저장 · Esc 취소"
+        focused
         width={width}
         height={height}
-        backgroundColor={palette.background}
-        paddingX={2}
-        paddingY={1}
+        paddingX={1}
+        paddingY={0}
       >
-        <Text bold color={palette.accent}>
-          프로필 · 개인 공간 편집 (Tab 항목 이동 · Ctrl+S 저장 · Esc 취소)
-        </Text>
-        <Box flexDirection="column" marginTop={1}>
-          <Text color={activeField === 'status' ? palette.accent : palette.muted}>
-            한 줄 상태 (최대 80자)
-          </Text>
+        <Box flexDirection="column" flexGrow={1} overflow="hidden" gap={0}>
           <InlineLineInput
+            label="한 줄 상태 (최대 80자)"
             value={draftStatus}
             onChange={setDraftStatus}
-            focused={activeField === 'status'}
+            focused={active && activeField === 'status'}
             placeholder="현재 상태를 입력하세요"
             width={editorWidth}
-            borderColor={activeField === 'status' ? palette.accent : palette.border}
-          backgroundColor={palette.background}
-            textColor={palette.text}
-            mutedColor={palette.muted}
+            maxLength={80}
+            compact={compactLineFields}
+            tokens={tokens}
+            onFocus={() => setEditFieldIdx(EDIT_FIELDS.indexOf('status'))}
           />
 
-          <Text color={activeField === 'intro' ? palette.accent : palette.muted}>
+          <Text
+            color={activeField === 'intro' ? tokens.accent.primary : tokens.ink.ink3}
+            bold={activeField === 'intro'}
+            wrap="truncate-end"
+          >
             자기소개 (최대 500자)
           </Text>
           <MultilineInput
             value={draftIntro}
             onChange={setDraftIntro}
-            focused={activeField === 'intro'}
+            focused={active && activeField === 'intro'}
             maxLength={500}
-            visibleLines={3}
+            visibleLines={multilineVisible}
             width={editorWidth}
-            theme={palette}
+            tokens={tokens}
+            onFocus={() => setEditFieldIdx(EDIT_FIELDS.indexOf('intro'))}
             onSaveShortcut={handleSaveProfile}
           />
 
-          <Text color={activeField === 'stack' ? palette.accent : palette.muted}>
-            기술 스택 (쉼표 구분, 최대 10개 · 각 20자)
-          </Text>
           <InlineLineInput
+            label="기술 스택 (쉼표 구분, 최대 10개 · 각 20자)"
             value={draftStack}
             onChange={setDraftStack}
-            focused={activeField === 'stack'}
+            focused={active && activeField === 'stack'}
             placeholder="TypeScript, Node.js, SQLite"
             width={editorWidth}
-            borderColor={activeField === 'stack' ? palette.accent : palette.border}
-          backgroundColor={palette.background}
-            textColor={palette.text}
-            mutedColor={palette.muted}
+            maxLength={220}
+            compact={compactLineFields}
+            tokens={tokens}
+            onFocus={() => setEditFieldIdx(EDIT_FIELDS.indexOf('stack'))}
           />
 
-          <Text color={activeField === 'url' ? palette.accent : palette.muted}>
-            프로젝트 URL (HTTPS만 허용)
-          </Text>
           <InlineLineInput
+            label="프로젝트 URL (HTTPS)"
             value={draftUrl}
             onChange={setDraftUrl}
-            focused={activeField === 'url'}
+            focused={active && activeField === 'url'}
             placeholder="https://github.com/..."
             width={editorWidth}
-            borderColor={activeField === 'url' ? palette.accent : palette.border}
-          backgroundColor={palette.background}
-            textColor={palette.text}
-            mutedColor={palette.muted}
+            maxLength={2048}
+            compact={compactLineFields}
+            tokens={tokens}
+            onFocus={() => setEditFieldIdx(EDIT_FIELDS.indexOf('url'))}
           />
 
-          <Text color={activeField === 'ascii' ? palette.accent : palette.muted}>
+          <Text
+            color={activeField === 'ascii' ? tokens.accent.primary : tokens.ink.ink3}
+            bold={activeField === 'ascii'}
+            wrap="truncate-end"
+          >
             ASCII 아트 (40열 × 12줄 · 출력 가능 ASCII)
           </Text>
           <MultilineInput
             value={draftAscii}
             onChange={setDraftAscii}
-            focused={activeField === 'ascii'}
+            focused={active && activeField === 'ascii'}
             asciiMode
             asciiMaxCols={40}
             asciiMaxLines={12}
-            visibleLines={4}
+            visibleLines={multilineVisible}
             width={editorWidth}
-            theme={palette}
+            tokens={tokens}
+            onFocus={() => setEditFieldIdx(EDIT_FIELDS.indexOf('ascii'))}
             onSaveShortcut={handleSaveProfile}
           />
 
-          <Box marginTop={1} gap={2}>
-            <Text color={activeField === 'theme' ? palette.accent : palette.muted}>
+          <Box flexDirection="row" gap={1} overflow="hidden">
+            <Text
+              color={activeField === 'theme' ? tokens.accent.primary : tokens.ink.ink3}
+              bold={activeField === 'theme'}
+            >
               테마 (←/→):
             </Text>
-            {THEME_ORDER.map(t => (
-              <Text
-                key={t}
-                bold={draftTheme === t}
-                color={draftTheme === t ? palette.accent : palette.muted}
-                inverse={activeField === 'theme' && draftTheme === t}
-              >
-                {` ${draftTheme === t ? '●' : '○'} ${THEME_LABELS[t]} `}
-              </Text>
-            ))}
+            {THEME_ORDER.map(themeId => {
+              const chosen = draftTheme === themeId;
+              return (
+                <ActionButton
+                  key={themeId}
+                  tokens={tokens}
+                  shortcut={chosen ? GLYPHS.selected : GLYPHS.unselected}
+                  label={THEME_LABELS[themeId]}
+                  active={activeField === 'theme' && chosen}
+                  tone={chosen ? 'accent' : 'default'}
+                  onClick={() => {
+                    setEditFieldIdx(EDIT_FIELDS.indexOf('theme'));
+                    setDraftTheme(themeId);
+                  }}
+                />
+              );
+            })}
           </Box>
 
-          <Box marginTop={1} gap={3}>
-            <Text inverse={activeField === 'preview'} color={palette.warning}>
-              {' [미리보기] '}
-            </Text>
-            <Text inverse={activeField === 'save'} color={palette.success}>
-              {' [저장] '}
-            </Text>
-            <Text inverse={activeField === 'cancel'} color={palette.muted}>
-              {' [취소] '}
-            </Text>
+          <Box flexDirection="row" gap={2}>
+            <ActionButton
+              tokens={tokens}
+              label="미리보기"
+              active={activeField === 'preview'}
+              tone="default"
+              onClick={handlePreviewProfile}
+            />
+            <ActionButton
+              tokens={tokens}
+              label="저장"
+              shortcut="Ctrl+S"
+              active={activeField === 'save'}
+              tone="accent"
+              onClick={handleSaveProfile}
+            />
+            <ActionButton
+              tokens={tokens}
+              label="취소"
+              shortcut="Esc"
+              active={activeField === 'cancel'}
+              onClick={() => {
+                setSubView('browse');
+                setError('');
+                setNotice('프로필 편집을 취소했습니다.');
+              }}
+            />
           </Box>
-          {error ? <Text color={palette.error}>오류: {error}</Text> : null}
+
+          {error ? <NoticeBanner tokens={tokens} tone="error" message={error} /> : null}
         </Box>
-      </Box>
+        {!isCompact ? <KeyHintBar tokens={tokens} hints={editHints} maxWidth={innerWidth} /> : null}
+      </Panel>
     );
   }
 
   const artLines = detail?.personalSpace.asciiArt
     ? detail.personalSpace.asciiArt.split('\n').slice(0, 12)
     : ['(설정된 ASCII 아트가 없습니다)'];
+  const isWide = width >= 88;
+  const maxArtLines = isWide ? (height >= 30 ? 10 : 6) : 4;
+  const shownArtLines = artLines.slice(0, maxArtLines);
+  const artBoxWidth = Math.min(42, Math.floor(width * 0.45));
+  const metaWidth = isWide ? Math.max(20, innerWidth - artBoxWidth - 2) : innerWidth;
+
+  const profileRows = !isArchived && detail
+    ? isWide
+      ? Math.max(shownArtLines.length, 4)
+      : shownArtLines.length + 4
+    : 0;
+  const hasBanner = Boolean(error || notice);
+  const listRows = Math.max(
+    3,
+    height - (isArchived ? 0 : profileRows + 1) - 4 - (hasBanner ? 1 : 0),
+  );
+  const scroll = computeScrollWindow(entries.length, cursor, listRows);
+  const visibleEntries = entries.slice(scroll.start, scroll.end);
+
+  const footerHints: KeyHint[] = [];
+  if (isArchived) {
+    footerHints.push({ key: '↑↓', label: '이동' });
+    if (canEditSelected) footerHints.push({ key: 'u', label: '수정' });
+    if (canDeleteSelected) footerHints.push({ key: 'd', label: '삭제' });
+    footerHints.push({ key: 'Esc', label: '월드 복귀', onClick: onBack });
+  } else {
+    if (isOwner) footerHints.push({ key: 'e', label: '프로필편집', onClick: openProfileEditor });
+    if (!viewer.isGuest) footerHints.push({ key: 'w', label: '방명록작성', onClick: startWriteGuestbook });
+    if (canEditSelected) footerHints.push({ key: 'u', label: '수정' });
+    if (canDeleteSelected) footerHints.push({ key: 'd', label: '삭제' });
+    if (canReportSelected) {
+      footerHints.push({
+        key: 'r',
+        label: '신고',
+        onClick: () => selectedEntry && onReportTarget?.('guestbook', selectedEntry.id),
+      });
+    }
+    footerHints.push({ key: '↑↓', label: '선택' });
+    footerHints.push({ key: 'Esc', label: '복귀', onClick: onBack });
+  }
 
   return (
-    <Box
-      flexDirection="column"
+    <Panel
+      tokens={tokens}
+      variant="editorial"
+      title={
+        isArchived
+          ? `보관 방명록 ${GLYPHS.dot} ${ARCHIVED_SPACE_LABEL}`
+          : `@${detail?.member.nickname ?? '...'}의 개인 공간`
+      }
+      subtitle={isArchived ? '읽기 전용 · 새 글 불가' : THEME_LABELS[tokens.id]}
+      rightMeta="Esc 월드 복귀"
+      focused
       width={width}
       height={height}
-      backgroundColor={palette.background}
-      paddingX={2}
-      paddingY={1}
+      paddingX={1}
+      paddingY={0}
     >
-      <Box justifyContent="space-between">
-        <Text bold color={palette.accent}>
-          {isArchived
-            ? `보관 방명록 · ${ARCHIVED_SPACE_LABEL} (읽기 전용 · 새 글 불가)`
-            : `@${detail?.member.nickname ?? '...'}의 개인 공간 [${THEME_LABELS[palette.id]}]`}
-        </Text>
-        <Text color={palette.muted}>Esc 월드 복귀</Text>
-      </Box>
-
-      {!isArchived && detail && (
-        <Box
-          marginTop={1}
-          borderStyle="round"
-          borderColor={palette.border}
-          borderBackgroundColor={palette.background}
-          backgroundColor={palette.background}
-          paddingX={1}
-          flexDirection="column"
-        >
-          <Box gap={2}>
+      {!isArchived && detail ? (
+        isWide ? (
+          <Box flexDirection="row" gap={2} overflow="hidden">
             <Box
               flexDirection="column"
-              width={42}
-              borderStyle="round"
-              borderColor={palette.border}
-              borderBackgroundColor={palette.background}
-              backgroundColor={palette.background}
+              width={artBoxWidth}
+              backgroundColor={tokens.surface.card}
               paddingX={1}
+              flexShrink={0}
+              overflow="hidden"
             >
-              {artLines.slice(0, 6).map((line, i) => (
-                <Text key={i} color={palette.text}>
-                  {line || ' '}
+              {shownArtLines.map((line, i) => (
+                <Text key={i} color={tokens.ink.ink1} wrap="truncate-end">
+                  {line ? truncateByWidth(line, artBoxWidth - 2) : ' '}
                 </Text>
               ))}
             </Box>
-            <Box flexDirection="column" flexGrow={1}>
-              <Text color={palette.text}>상태: {detail.profile.currentStatus || '(없음)'}</Text>
-              <Text color={palette.text} wrap="wrap">
-                소개: {detail.profile.introduction || '(없음)'}
-              </Text>
-              <Text color={palette.muted}>
-                스택: {detail.profile.technologyStack.length > 0 ? detail.profile.technologyStack.join(', ') : '(없음)'}
-              </Text>
-              <Text color={palette.accent}>
-                URL: {detail.profile.projectUrl || '(없음)'}
-              </Text>
+            <Box flexDirection="column" flexGrow={1} overflow="hidden">
+              <KeyValueRow
+                tokens={tokens}
+                label="상태"
+                value={detail.profile.currentStatus || '(없음)'}
+                labelWidth={8}
+                maxWidth={metaWidth}
+              />
+              <KeyValueRow
+                tokens={tokens}
+                label="소개"
+                value={detail.profile.introduction || '(없음)'}
+                labelWidth={8}
+                maxWidth={metaWidth}
+                valueColor={tokens.ink.ink2}
+              />
+              <KeyValueRow
+                tokens={tokens}
+                label="기술 스택"
+                value={
+                  detail.profile.technologyStack.length > 0
+                    ? detail.profile.technologyStack.join(', ')
+                    : '(없음)'
+                }
+                labelWidth={8}
+                maxWidth={metaWidth}
+                valueColor={tokens.ink.ink3}
+              />
+              <KeyValueRow
+                tokens={tokens}
+                label="프로젝트"
+                value={detail.profile.projectUrl || '(없음)'}
+                labelWidth={8}
+                maxWidth={metaWidth}
+                valueColor={tokens.accent.primary}
+              />
             </Box>
           </Box>
-        </Box>
-      )}
+        ) : (
+          <Box flexDirection="column" overflow="hidden">
+            <Box
+              flexDirection="column"
+              width={innerWidth}
+              backgroundColor={tokens.surface.card}
+              paddingX={1}
+              overflow="hidden"
+            >
+              {shownArtLines.map((line, i) => (
+                <Text key={i} color={tokens.ink.ink1} wrap="truncate-end">
+                  {line ? truncateByWidth(line, innerWidth - 2) : ' '}
+                </Text>
+              ))}
+            </Box>
+            <KeyValueRow
+              tokens={tokens}
+              label="상태"
+              value={detail.profile.currentStatus || '(없음)'}
+              labelWidth={8}
+              maxWidth={innerWidth}
+            />
+            <KeyValueRow
+              tokens={tokens}
+              label="소개"
+              value={detail.profile.introduction || '(없음)'}
+              labelWidth={8}
+              maxWidth={innerWidth}
+              valueColor={tokens.ink.ink2}
+            />
+            <KeyValueRow
+              tokens={tokens}
+              label="기술 스택"
+              value={
+                detail.profile.technologyStack.length > 0
+                  ? detail.profile.technologyStack.join(', ')
+                  : '(없음)'
+              }
+              labelWidth={8}
+              maxWidth={innerWidth}
+              valueColor={tokens.ink.ink3}
+            />
+            <KeyValueRow
+              tokens={tokens}
+              label="프로젝트"
+              value={detail.profile.projectUrl || '(없음)'}
+              labelWidth={8}
+              maxWidth={innerWidth}
+              valueColor={tokens.accent.primary}
+            />
+          </Box>
+        )
+      ) : null}
+
+      <Divider tokens={tokens} width={innerWidth} />
 
       {subView === 'delete-gb' && selectedEntry ? (
-        <Box marginTop={1}>
+        <Box flexGrow={1} justifyContent="center" alignItems="center">
           <ConfirmDialog
             title="방명록 삭제 확인"
             message={`@${selectedEntry.authorNickname}님의 방명록을 삭제할까요? 삭제 후 복구되지 않습니다.`}
             confirmLabel="삭제"
             cancelLabel="취소"
             destructive
-            theme={palette}
+            active={active}
+            width={Math.min(60, innerWidth)}
+            tokens={tokens}
             onConfirm={handleConfirmDelete}
             onCancel={() => setSubView('browse')}
           />
         </Box>
       ) : subView === 'write-gb' || subView === 'edit-gb' ? (
-        <Box flexDirection="column" marginTop={1}>
-          <Text bold color={palette.accent}>
-            {subView === 'write-gb' ? '방명록 작성' : '방명록 수정'} (Ctrl+S 저장 · Esc 취소)
-          </Text>
+        <Box flexDirection="column" flexGrow={1} overflow="hidden">
+          <SectionHeader
+            tokens={tokens}
+            title={subView === 'write-gb' ? '방명록 작성' : '방명록 수정'}
+            meta="Ctrl+S 저장 · Esc 취소"
+          />
           <MultilineInput
             value={gbDraft}
             onChange={setGbDraft}
-            focused
+            focused={active}
             maxLength={1000}
-            visibleLines={4}
-            width={Math.min(72, width - 6)}
-            theme={palette}
+            visibleLines={isCompact ? 3 : 4}
+            width={Math.min(72, innerWidth)}
+            tokens={tokens}
             onSaveShortcut={handleSubmitGuestbook}
-            onEscape={() => setSubView('browse')}
+            onEscape={() => {
+              setSubView('browse');
+              setEditingEntryId(null);
+              setError('');
+            }}
           />
+          <Box marginTop={1} gap={2} flexDirection="row">
+            <ActionButton
+              tokens={tokens}
+              shortcut="Ctrl+S"
+              label={subView === 'write-gb' ? '방명록 등록' : '수정 저장'}
+              active
+              tone="accent"
+              onClick={handleSubmitGuestbook}
+            />
+            <ActionButton
+              tokens={tokens}
+              shortcut="Esc"
+              label="취소"
+              onClick={() => {
+                setSubView('browse');
+                setEditingEntryId(null);
+                setError('');
+              }}
+            />
+          </Box>
         </Box>
       ) : (
-        <Box flexDirection="column" marginTop={1} flexGrow={1}>
-          <Text bold color={palette.text}>
-            방명록 ({entries.length}건)
-          </Text>
-          <Box
-            flexDirection="column"
-            borderStyle="round"
-            borderColor={palette.border}
-            borderBackgroundColor={palette.background}
-            backgroundColor={palette.background}
-            paddingX={1}
-            flexGrow={1}
-          >
-            {entries.length === 0 ? (
-              <Text color={palette.muted}>아직 남겨진 방명록이 없습니다.</Text>
-            ) : (
-              entries.slice(Math.max(0, cursor - 4), Math.max(0, cursor - 4) + 6).map((entry, idx) => {
-                const actualIdx = Math.max(0, cursor - 4) + idx;
-                const selected = actualIdx === cursor;
+        <Box flexDirection="column" flexGrow={1} overflow="hidden">
+          <SectionHeader
+            tokens={tokens}
+            title={`방명록 (${entries.length}건)`}
+            meta={entries.length > 0 ? scroll.positionLabel : undefined}
+          />
+          {entries.length === 0 ? (
+            <EmptyState
+              tokens={tokens}
+              title="아직 남겨진 방명록이 없습니다."
+              hint={isArchived ? '읽기 전용 보관 방명록입니다.' : 'w 키로 첫 방명록을 남겨보세요.'}
+            />
+          ) : (
+            <ClickableBox
+              flexDirection="column"
+              flexGrow={1}
+              overflow="hidden"
+              onWheel={dir =>
+                setCursor(c => Math.max(0, Math.min(entries.length - 1, c + dir)))
+              }
+            >
+              {visibleEntries.map((entry, idx) => {
+                const actualIdx = scroll.start + idx;
                 return (
-                  <Box key={entry.id} flexDirection="column">
-                    <Text
-                      color={selected ? palette.accent : palette.text}
-                      backgroundColor={selected ? palette.selected : undefined}
-                    >
-                      {selected ? '› ' : '  '}@{entry.authorNickname} · {entry.createdAt.slice(0, 10)} —{' '}
-                      {entry.body.replace(/\n/g, ' ')}
-                    </Text>
-                  </Box>
+                  <ListRow
+                    key={entry.id}
+                    tokens={tokens}
+                    selected={actualIdx === cursor}
+                    primary={`@${entry.authorNickname}`}
+                    secondary={entry.body.replace(/\n/g, ' ')}
+                    right={entry.createdAt.slice(0, 10)}
+                    width={innerWidth}
+                    onClick={() => setCursor(actualIdx)}
+                  />
                 );
-              })
-            )}
-          </Box>
+              })}
+            </ClickableBox>
+          )}
         </Box>
       )}
 
-      <Box marginTop={1} justifyContent="space-between">
-        <Text color={palette.muted}>
-          {isArchived
-            ? '↑↓ 이동 · u 본인 글 수정 · d 삭제 · Esc 복귀 (새 글 작성 불가)'
-            : `${isOwner ? 'e 프로필편집 · ' : ''}w 작성 · u 수정 · d 삭제 · ↑↓ 선택 · Esc 복귀`}
-        </Text>
-      </Box>
-      {notice ? <Text color={palette.success}>{notice}</Text> : null}
-      {error ? <Text color={palette.error}>오류: {error}</Text> : null}
-    </Box>
+      {error ? (
+        <NoticeBanner tokens={tokens} tone="error" message={error} />
+      ) : notice ? (
+        <NoticeBanner tokens={tokens} tone="success" message={notice} />
+      ) : null}
+      <KeyHintBar tokens={tokens} hints={footerHints} maxWidth={innerWidth} />
+    </Panel>
   );
 }

@@ -3,6 +3,7 @@ import { Box, Text } from 'ink';
 import { ClickableBox } from './pointer.js';
 import { KeyHintBar, NoticeBanner, type KeyHint } from './primitives.js';
 import {
+  displayWidth,
   GLYPHS,
   resolveBreakpoint,
   truncateByWidth,
@@ -29,6 +30,7 @@ export interface TopHudInfo {
   awayCount?: number;
   guestCount?: number;
   focusTimerText?: string | null;
+  focusTimerNode?: ReactNode;
 }
 
 export interface WorkbenchShellProps {
@@ -135,11 +137,19 @@ export function WorkbenchShell({
   const leftHud = `${GLYPHS.diamond} TERMINAL WORLD  ${GLYPHS.dot}  ${hud.viewBadge}`;
   const rightHudParts = [
     presenceSummary,
-    hud.focusTimerText ? `${GLYPHS.timer} ${hud.focusTimerText}` : '',
+    !hud.focusTimerNode && hud.focusTimerText ? `${GLYPHS.timer} ${hud.focusTimerText}` : '',
     `@${hud.nickname}${hud.isGuest ? '(게스트)' : ''}`,
     `[${hud.themeLabel}]`,
   ].filter(Boolean);
   const rightHud = rightHudParts.join(`  ${GLYPHS.dot}  `);
+  const hudInnerWidth = Math.max(40, width - 4);
+  const rightTimerReserve = hud.focusTimerNode ? 14 : 0;
+  const rightDesired = Math.min(
+    Math.floor(hudInnerWidth * 0.56),
+    displayWidth(rightHud) + rightTimerReserve,
+  );
+  const leftBudget = Math.max(18, hudInnerWidth - rightDesired - 2);
+  const rightBudget = Math.max(16, hudInnerWidth - Math.min(displayWidth(leftHud), leftBudget) - rightTimerReserve - 2);
 
   const renderRailContent = () => (
     <Box
@@ -196,12 +206,17 @@ export function WorkbenchShell({
                 wrap="truncate-end"
               >
                 {item.active ? GLYPHS.accentBar : isCursor ? GLYPHS.pointer : ' '} {item.shortcut}{' '}
-                {truncateByWidth(item.label, RAIL_WIDTH - 9)}
+                {truncateByWidth(
+                  item.label,
+                  Math.max(6, RAIL_WIDTH - 7 - (item.badge ? displayWidth(item.badge) + 2 : 0)),
+                )}
               </Text>
               {item.badge ? (
-                <Text color={highlighted ? tokens.accent.primary : tokens.ink.ink4}>
-                  {item.badge}
-                </Text>
+                <Box flexShrink={0}>
+                  <Text color={highlighted ? tokens.accent.primary : tokens.ink.ink4}>
+                    {item.badge}
+                  </Text>
+                </Box>
               ) : null}
             </ClickableBox>
           </Box>
@@ -225,11 +240,19 @@ export function WorkbenchShell({
         overflow="hidden"
       >
         <Text bold color={tokens.accent.primary} wrap="truncate-end">
-          {truncateByWidth(leftHud, Math.max(24, Math.floor(width * 0.52)))}
+          {truncateByWidth(leftHud, leftBudget)}
         </Text>
-        <Text color={tokens.ink.ink2} wrap="truncate-end">
-          {truncateByWidth(rightHud, Math.max(20, Math.floor(width * 0.46)))}
-        </Text>
+        <Box flexDirection="row" flexShrink={0}>
+          {hud.focusTimerNode ? (
+            <Box flexDirection="row" flexShrink={0}>
+              {hud.focusTimerNode}
+              <Text color={tokens.ink.ink4}>  {GLYPHS.dot}  </Text>
+            </Box>
+          ) : null}
+          <Text color={tokens.ink.ink2} wrap="truncate-end">
+            {truncateByWidth(rightHud, rightBudget)}
+          </Text>
+        </Box>
       </Box>
 
       {/* Main Workbench Body (Surface Elevation, no outer boxes) */}

@@ -1,7 +1,15 @@
 import { useEffect, useState } from 'react';
 import { Box, Text, useInput, usePaste } from 'ink';
 import { inputActions } from '../../ui/Input.js';
-import { getThemePalette, type ThemePalette } from './Themes.js';
+import { ClickableBox } from '../design/pointer.js';
+import {
+  displayWidth,
+  resolveDesignTokens,
+  sliceByWidth,
+  truncateByWidth,
+  type SemanticTokens,
+} from '../design/tokens.js';
+import type { ThemePalette } from './Themes.js';
 
 export interface MultilineInputProps {
   value: string;
@@ -15,7 +23,9 @@ export interface MultilineInputProps {
   visibleLines?: number;
   width?: number;
   placeholder?: string;
+  tokens?: SemanticTokens;
   theme?: ThemePalette;
+  onFocus?: () => void;
   onSaveShortcut?: () => void;
   onEscape?: () => void;
 }
@@ -40,10 +50,13 @@ export function MultilineInput({
   visibleLines = 6,
   width = 60,
   placeholder = '내용을 입력하세요 (Enter 줄바꿈)',
-  theme = getThemePalette('dark'),
+  tokens,
+  theme,
+  onFocus,
   onSaveShortcut,
   onEscape,
 }: MultilineInputProps) {
+  const t = tokens ?? resolveDesignTokens(theme?.id ?? 'dark');
   const [cursor, setCursor] = useState(() => Array.from(value).length);
 
   const points = Array.from(value);
@@ -181,9 +194,13 @@ export function MultilineInput({
     rem -= lineLen + 1;
   }
 
-  const startLine = Math.max(0, Math.min(cursorRow - visibleLines + 1, Math.max(0, lines.length - visibleLines)));
+  const innerWidth = Math.max(8, width - 4);
+  const startLine = Math.max(
+    0,
+    Math.min(cursorRow - visibleLines + 1, Math.max(0, lines.length - visibleLines)),
+  );
   const shownLines = lines.slice(startLine, startLine + visibleLines);
-  const maxColsInArt = lines.reduce((m, l) => Math.max(m, l.length), 0);
+  const maxColsInArt = lines.reduce((m, l) => Math.max(m, displayWidth(l)), 0);
 
   const counterText = asciiMode
     ? `${maxColsInArt}/${asciiMaxCols}열 × ${lines.length}/${asciiMaxLines}줄`
@@ -192,44 +209,69 @@ export function MultilineInput({
       : `${points.length}자 · ${lines.length}줄`;
 
   return (
-    <Box
+    <ClickableBox
+      onClick={onFocus}
       flexDirection="column"
       width={width}
+      height={visibleLines + 3}
       borderStyle="round"
-      borderColor={focused ? theme.accent : theme.border}
-      borderBackgroundColor={theme.background}
+      borderColor={focused ? t.border.active : t.border.inactive}
+      borderBackgroundColor={t.surface.canvas}
+      backgroundColor={t.surface.canvas}
       paddingX={1}
+      overflow="hidden"
     >
-      {value.length === 0 && !focused ? (
-        <Text color={theme.muted}>{placeholder}</Text>
-      ) : (
-        shownLines.map((line, idx) => {
-          const absRow = startLine + idx;
-          if (!focused || absRow !== cursorRow) {
-            return (
-              <Text key={absRow} color={theme.text} wrap="truncate-end">
-                {line || ' '}
-              </Text>
+      <Box flexDirection="column" height={visibleLines} overflow="hidden">
+        {value.length === 0 && !focused ? (
+          <Text color={t.ink.ink4} wrap="truncate-end">
+            {truncateByWidth(placeholder, innerWidth)}
+          </Text>
+        ) : (
+          shownLines.map((line, idx) => {
+            const absRow = startLine + idx;
+            if (!focused || absRow !== cursorRow) {
+              return (
+                <Text key={absRow} color={t.ink.ink1} wrap="truncate-end">
+                  {line ? truncateByWidth(line, innerWidth) : ' '}
+                </Text>
+              );
+            }
+            const linePoints = Array.from(line);
+            const rawBefore = linePoints.slice(0, cursorCol).join('');
+            const at = linePoints[cursorCol] ?? ' ';
+            const rawAfter = linePoints.slice(cursorCol + 1).join('');
+
+            const beforeWidth = displayWidth(rawBefore);
+            const atWidth = Math.max(1, displayWidth(at));
+            const horizStart = Math.max(0, beforeWidth + atWidth - innerWidth);
+            const visibleBefore =
+              horizStart > 0
+                ? sliceByWidth(rawBefore, horizStart, Math.max(0, innerWidth - atWidth))
+                : rawBefore;
+            const remainingAfter = Math.max(
+              0,
+              innerWidth - displayWidth(visibleBefore) - atWidth,
             );
-          }
-          const linePoints = Array.from(line);
-          const before = linePoints.slice(0, cursorCol).join('');
-          const at = linePoints[cursorCol] ?? ' ';
-          const after = linePoints.slice(cursorCol + 1).join('');
-          return (
-            <Box key={absRow}>
-              <Text color={theme.text}>{before}</Text>
-              <Text inverse color={theme.accent}>
-                {at}
-              </Text>
-              <Text color={theme.text}>{after}</Text>
-            </Box>
-          );
-        })
-      )}
-      <Box justifyContent="flex-end">
-        <Text color={theme.muted}>{counterText}</Text>
+            const visibleAfter =
+              remainingAfter > 0 ? sliceByWidth(rawAfter, 0, remainingAfter) : '';
+
+            return (
+              <Box key={absRow} overflow="hidden">
+                <Text color={t.ink.ink1}>{visibleBefore}</Text>
+                <Text inverse color={t.accent.primary}>
+                  {at}
+                </Text>
+                <Text color={t.ink.ink1}>{visibleAfter}</Text>
+              </Box>
+            );
+          })
+        )}
       </Box>
-    </Box>
+      <Box justifyContent="flex-end">
+        <Text color={t.ink.ink4} wrap="truncate-end">
+          {counterText}
+        </Text>
+      </Box>
+    </ClickableBox>
   );
 }

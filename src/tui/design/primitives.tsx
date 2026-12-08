@@ -1,7 +1,14 @@
-import type { ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { Box, Text } from 'ink';
-import { ClickableBox } from './pointer.js';
-import { GLYPHS, truncateByWidth, type SemanticTokens } from './tokens.js';
+import { ClickableBox, ModalBackdrop } from './pointer.js';
+import {
+  displayWidth,
+  GLYPHS,
+  isReducedMotionEnv,
+  padByWidth,
+  truncateByWidth,
+  type SemanticTokens,
+} from './tokens.js';
 
 export interface PanelProps {
   tokens: SemanticTokens;
@@ -143,12 +150,17 @@ export function SpaceCard({
         >
           {selected ? `${GLYPHS.pointer} ` : ''}
           {shortcut ? `[${shortcut}] ` : ''}
-          {truncateByWidth(title, Math.max(8, innerWidth - (badge ? badge.length + 5 : 4)))}
+          {truncateByWidth(
+            title,
+            Math.max(8, innerWidth - (badge ? displayWidth(badge) + 5 : 4)),
+          )}
         </Text>
         {badge ? (
-          <Text color={selected ? tokens.accent.primary : tokens.ink.ink3} wrap="truncate-end">
-            {badge}
-          </Text>
+          <Box flexShrink={0}>
+            <Text color={selected ? tokens.accent.primary : tokens.ink.ink3} wrap="truncate-end">
+              {badge}
+            </Text>
+          </Box>
         ) : null}
       </Box>
 
@@ -177,6 +189,8 @@ export interface ActionButtonProps {
   label: string;
   shortcut?: string;
   active?: boolean;
+  tone?: 'default' | 'accent' | 'danger';
+  zIndex?: number;
   onClick?: () => void;
 }
 
@@ -188,24 +202,37 @@ export function ActionButton({
   label,
   shortcut,
   active = false,
+  tone = 'default',
+  zIndex = 0,
   onClick,
 }: ActionButtonProps) {
+  const accentColor =
+    tone === 'danger' ? tokens.status.error : tokens.accent.primary;
+  const labelColor = active
+    ? accentColor
+    : tone === 'danger'
+      ? tokens.status.error
+      : tone === 'accent'
+        ? tokens.accent.primary
+        : tokens.ink.ink2;
+
   return (
     <ClickableBox
+      zIndex={zIndex}
       onClick={onClick}
       flexDirection="row"
-      backgroundColor={active ? tokens.surface.active : undefined}
+      backgroundColor={active && !tokens.noColor ? tokens.surface.active : undefined}
       paddingX={1}
     >
       {shortcut ? (
-        <Text color={active ? tokens.accent.primary : tokens.ink.ink4} bold={active}>
+        <Text color={active || tone !== 'default' ? accentColor : tokens.ink.ink4} bold={active}>
           {shortcut}{' '}
         </Text>
       ) : null}
       <Text
-        bold={active}
+        bold={active || tone !== 'default'}
         inverse={active && tokens.noColor}
-        color={active ? tokens.accent.primary : tokens.ink.ink2}
+        color={labelColor}
       >
         {label}
       </Text>
@@ -266,39 +293,20 @@ export interface KeyHintBarProps {
 }
 
 export function KeyHintBar({ tokens, hints, rightText, maxWidth }: KeyHintBarProps) {
-  const hasInteractive = hints.some(h => Boolean(h.onClick));
-  if (hasInteractive) {
-    return (
-      <Box
-        justifyContent="space-between"
-        paddingX={1}
-        backgroundColor={tokens.surface.rail}
-        overflow="hidden"
-      >
-        <Box flexDirection="row" gap={1} overflow="hidden">
-          {hints.map(h => (
-            <ClickableBox key={`${h.key}-${h.label}`} onClick={h.onClick} flexDirection="row">
-              <Text color={tokens.accent.primary} bold>
-                {h.key}
-              </Text>
-              <Text color={tokens.ink.ink3}> {h.label}</Text>
-            </ClickableBox>
-          ))}
-        </Box>
-        {rightText ? (
-          <Text color={tokens.ink.ink4} wrap="truncate-end">
-            {rightText}
-          </Text>
-        ) : null}
-      </Box>
-    );
-  }
+  const rightWidth = rightText ? displayWidth(rightText) + 3 : 0;
+  const leftBudget = maxWidth && maxWidth > 12 ? Math.max(12, maxWidth - rightWidth - 2) : Infinity;
 
-  const joined = hints.map(h => `${h.key} ${h.label}`).join(`  ${GLYPHS.dot}  `);
-  const displayLeft =
-    maxWidth && maxWidth > 12
-      ? truncateByWidth(joined, Math.max(10, maxWidth - (rightText ? rightText.length + 3 : 2)))
-      : joined;
+  const fittedHints: KeyHint[] = [];
+  let usedWidth = 0;
+  for (const hint of hints) {
+    const itemWidth = displayWidth(hint.key) + 1 + displayWidth(hint.label);
+    const sepWidth = fittedHints.length > 0 ? 2 : 0;
+    if (fittedHints.length > 0 && usedWidth + sepWidth + itemWidth > leftBudget) {
+      break;
+    }
+    fittedHints.push(hint);
+    usedWidth += sepWidth + itemWidth;
+  }
 
   return (
     <Box
@@ -307,13 +315,31 @@ export function KeyHintBar({ tokens, hints, rightText, maxWidth }: KeyHintBarPro
       backgroundColor={tokens.surface.rail}
       overflow="hidden"
     >
-      <Text color={tokens.ink.ink3} wrap="truncate-end">
-        {displayLeft}
-      </Text>
+      <Box flexDirection="row" gap={2} overflow="hidden">
+        {fittedHints.map(h =>
+          h.onClick ? (
+            <ClickableBox key={`${h.key}-${h.label}`} onClick={h.onClick} flexDirection="row">
+              <Text color={tokens.accent.primary} bold>
+                {h.key}
+              </Text>
+              <Text color={tokens.ink.ink3}> {h.label}</Text>
+            </ClickableBox>
+          ) : (
+            <Box key={`${h.key}-${h.label}`} flexDirection="row">
+              <Text color={tokens.accent.primary} bold>
+                {h.key}
+              </Text>
+              <Text color={tokens.ink.ink3}> {h.label}</Text>
+            </Box>
+          ),
+        )}
+      </Box>
       {rightText ? (
-        <Text color={tokens.ink.ink4} wrap="truncate-end">
-          {rightText}
-        </Text>
+        <Box flexShrink={0}>
+          <Text color={tokens.ink.ink4} wrap="truncate-end">
+            {rightText}
+          </Text>
+        </Box>
       ) : null}
     </Box>
   );
@@ -353,13 +379,15 @@ export interface DividerProps {
 }
 
 export function Divider({ tokens, label, width = 36 }: DividerProps) {
+  const safeWidth = Math.max(4, width);
   if (!label) {
-    return <Text color={tokens.ink.ink5}>{'─'.repeat(Math.max(4, width))}</Text>;
+    return <Text color={tokens.ink.ink5}>{'─'.repeat(safeWidth)}</Text>;
   }
-  const side = Math.max(2, width - label.length - 4);
+  const clippedLabel = truncateByWidth(label, Math.max(4, safeWidth - 6));
+  const side = Math.max(2, safeWidth - displayWidth(clippedLabel) - 4);
   return (
     <Text color={tokens.ink.ink4} wrap="truncate-end">
-      ── {label} {'─'.repeat(side)}
+      ── {clippedLabel} {'─'.repeat(side)}
     </Text>
   );
 }
@@ -445,6 +473,7 @@ export interface ListRowProps {
   secondary?: string;
   right?: string;
   width?: number;
+  zIndex?: number;
   onClick?: () => void;
 }
 
@@ -455,16 +484,20 @@ export function ListRow({
   secondary,
   right,
   width,
+  zIndex = 0,
   onClick,
 }: ListRowProps) {
   const marker = selected ? `${GLYPHS.accentBar} ` : '  ';
   const textColor = selected ? tokens.accent.primary : tokens.ink.ink1;
   const bgColor = selected && !tokens.noColor ? tokens.surface.active : undefined;
-  const maxPrimary = width ? Math.max(10, width - (right ? right.length + 6 : 4)) : undefined;
-  const renderedPrimary = maxPrimary ? truncateByWidth(primary, maxPrimary) : primary;
+  const rightCols = right ? displayWidth(right) + 2 : 0;
+  const leftBudget = width ? Math.max(10, width - rightCols - 2) : undefined;
+  const combinedLeft = secondary ? `${primary} ${GLYPHS.dot} ${secondary}` : primary;
+  const renderedLeft = leftBudget ? truncateByWidth(combinedLeft, leftBudget) : combinedLeft;
 
   return (
     <ClickableBox
+      zIndex={zIndex}
       onClick={onClick}
       flexDirection="row"
       justifyContent="space-between"
@@ -477,14 +510,288 @@ export function ListRow({
         wrap="truncate-end"
       >
         {marker}
-        {renderedPrimary}
-        {secondary ? ` · ${secondary}` : ''}
+        {renderedLeft}
       </Text>
       {right ? (
-        <Text color={selected ? tokens.ink.ink2 : tokens.ink.ink4} wrap="truncate-end">
-          {right}
-        </Text>
+        <Box flexShrink={0}>
+          <Text color={selected ? tokens.ink.ink2 : tokens.ink.ink4} wrap="truncate-end">
+            {' '}
+            {right}
+          </Text>
+        </Box>
       ) : null}
     </ClickableBox>
+  );
+}
+
+export interface ScrollWindowResult {
+  start: number;
+  end: number;
+  hasAbove: boolean;
+  hasBelow: boolean;
+  positionLabel: string;
+}
+
+/**
+ * Deterministic scroll window calculation so the selected cursor is always visible
+ * in lists of any length, across 80x24, 120x40, and 160x50 viewports.
+ */
+export function computeScrollWindow(
+  total: number,
+  cursor: number,
+  visibleCount: number,
+): ScrollWindowResult {
+  const safeTotal = Math.max(0, total);
+  const safeVisible = Math.max(1, visibleCount);
+  if (safeTotal === 0) {
+    return { start: 0, end: 0, hasAbove: false, hasBelow: false, positionLabel: '0/0' };
+  }
+  const clampedCursor = Math.max(0, Math.min(cursor, safeTotal - 1));
+  const maxStart = Math.max(0, safeTotal - safeVisible);
+  const half = Math.floor(safeVisible / 2);
+  const start = Math.max(0, Math.min(clampedCursor - half, maxStart));
+  const end = Math.min(safeTotal, start + safeVisible);
+  const hasAbove = start > 0;
+  const hasBelow = end < safeTotal;
+  const arrows = `${hasAbove ? '↑' : ''}${hasBelow ? '↓' : ''}`;
+  const positionLabel = arrows
+    ? `${clampedCursor + 1}/${safeTotal} ${arrows}`
+    : `${clampedCursor + 1}/${safeTotal}`;
+  return { start, end, hasAbove, hasBelow, positionLabel };
+}
+
+export interface TabBarItem {
+  id: string;
+  shortcut?: string;
+  label: string;
+  compactLabel?: string;
+  badge?: string;
+}
+
+export interface TabBarProps {
+  tokens: SemanticTokens;
+  items: readonly TabBarItem[];
+  activeId: string;
+  focused?: boolean;
+  compact?: boolean;
+  onSelect?: (id: string) => void;
+}
+
+export function TabBar({
+  tokens,
+  items,
+  activeId,
+  focused = false,
+  compact = false,
+  onSelect,
+}: TabBarProps) {
+  return (
+    <Box flexDirection="row" gap={compact ? 1 : 2} overflow="hidden">
+      {items.map(item => {
+        const isActive = item.id === activeId;
+        const text = compact && item.compactLabel ? item.compactLabel : item.label;
+        const label = `${item.shortcut ? `${item.shortcut} ` : ''}${text}${item.badge ? ` (${item.badge})` : ''}`;
+        return (
+          <ClickableBox
+            key={item.id}
+            onClick={onSelect ? () => onSelect(item.id) : undefined}
+            flexDirection="row"
+            paddingX={compact ? 0 : 1}
+            backgroundColor={
+              isActive && !tokens.noColor
+                ? focused
+                  ? tokens.surface.active
+                  : tokens.surface.card
+                : undefined
+            }
+          >
+            <Text
+              bold={isActive}
+              underline={isActive && !focused && !tokens.noColor}
+              inverse={isActive && (tokens.noColor || focused)}
+              color={isActive ? tokens.accent.primary : tokens.ink.ink3}
+              wrap="truncate-end"
+            >
+              {isActive ? `${GLYPHS.accentBar} ` : ''}
+              {label}
+            </Text>
+          </ClickableBox>
+        );
+      })}
+    </Box>
+  );
+}
+
+export interface KeyValueRowProps {
+  tokens: SemanticTokens;
+  label: string;
+  value: string;
+  labelWidth?: number;
+  maxWidth?: number;
+  valueColor?: string;
+}
+
+export function KeyValueRow({
+  tokens,
+  label,
+  value,
+  labelWidth = 10,
+  maxWidth,
+  valueColor,
+}: KeyValueRowProps) {
+  const paddedLabel = padByWidth(label, labelWidth);
+  const valueBudget = maxWidth ? Math.max(8, maxWidth - labelWidth - 2) : undefined;
+  const shownValue = valueBudget ? truncateByWidth(value, valueBudget) : value;
+
+  return (
+    <Box flexDirection="row" overflow="hidden">
+      <Box flexShrink={0}>
+        <Text color={tokens.ink.ink3}>{paddedLabel} </Text>
+      </Box>
+      <Text color={valueColor ?? tokens.ink.ink1} wrap="truncate-end">
+        {shownValue}
+      </Text>
+    </Box>
+  );
+}
+
+const SPINNER_FRAMES = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'] as const;
+
+export interface LoadingStateProps {
+  tokens: SemanticTokens;
+  label: string;
+  hint?: string;
+}
+
+export function LoadingState({ tokens, label, hint }: LoadingStateProps) {
+  const reducedMotion = isReducedMotionEnv();
+  const [frame, setFrame] = useState(0);
+
+  useEffect(() => {
+    if (reducedMotion) return;
+    const timer = setInterval(() => {
+      setFrame(prev => (prev + 1) % SPINNER_FRAMES.length);
+    }, 120);
+    return () => clearInterval(timer);
+  }, [reducedMotion]);
+
+  const glyph = reducedMotion ? '◌' : SPINNER_FRAMES[frame]!;
+  return (
+    <Box flexDirection="column" paddingY={1}>
+      <Text color={tokens.accent.primary}>
+        {glyph} {label}
+      </Text>
+      {hint ? (
+        <Text color={tokens.ink.ink4}>
+          {'  '}
+          {hint}
+        </Text>
+      ) : null}
+    </Box>
+  );
+}
+
+export interface ErrorStateProps {
+  tokens: SemanticTokens;
+  title: string;
+  detail?: string;
+  hint?: string;
+}
+
+export function ErrorState({ tokens, title, detail, hint }: ErrorStateProps) {
+  return (
+    <Box flexDirection="column" paddingY={1}>
+      <Text bold color={tokens.status.error}>
+        {GLYPHS.cross} {title}
+      </Text>
+      {detail ? (
+        <Text color={tokens.ink.ink2} wrap="wrap">
+          {'  '}
+          {detail}
+        </Text>
+      ) : null}
+      {hint ? (
+        <Text color={tokens.ink.ink4}>
+          {'  '}
+          {hint}
+        </Text>
+      ) : null}
+    </Box>
+  );
+}
+
+export interface ModalFrameProps {
+  tokens: SemanticTokens;
+  title: string;
+  subtitle?: string;
+  shortcut?: string;
+  rightMeta?: string;
+  width: number;
+  height: number;
+  modalWidth?: number;
+  onDismiss?: () => void;
+  children: ReactNode;
+}
+
+export function ModalFrame({
+  tokens,
+  title,
+  subtitle,
+  shortcut,
+  rightMeta,
+  width,
+  height,
+  modalWidth,
+  onDismiss,
+  children,
+}: ModalFrameProps) {
+  const resolvedWidth = modalWidth ?? Math.max(44, Math.min(72, width - 6));
+  return (
+    <ModalBackdrop
+      width={width}
+      height={height}
+      backgroundColor={tokens.surface.canvas}
+      onDismiss={onDismiss}
+    >
+      <ClickableBox zIndex={110} onClick={() => {}} onWheel={() => {}}>
+        <Panel
+          tokens={tokens}
+          variant="rounded"
+          title={title}
+          subtitle={subtitle}
+          shortcut={shortcut}
+          rightMeta={rightMeta}
+          focused
+          width={resolvedWidth}
+          paddingX={2}
+          paddingY={1}
+        >
+          {children}
+        </Panel>
+      </ClickableBox>
+    </ModalBackdrop>
+  );
+}
+
+export interface SectionHeaderProps {
+  tokens: SemanticTokens;
+  title: string;
+  meta?: string;
+}
+
+export function SectionHeader({ tokens, title, meta }: SectionHeaderProps) {
+  return (
+    <Box justifyContent="space-between" marginTop={0}>
+      <Text bold color={tokens.ink.ink2} wrap="truncate-end">
+        {title}
+      </Text>
+      {meta ? (
+        <Box flexShrink={0}>
+          <Text color={tokens.ink.ink4} wrap="truncate-end">
+            {meta}
+          </Text>
+        </Box>
+      ) : null}
+    </Box>
   );
 }

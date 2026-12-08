@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Box, Text, useInput, useWindowSize } from 'ink';
 import type { AccountLifecycleService } from '../core/account-lifecycle-service.js';
 import type { AuthService, MemberRecord } from '../core/auth-service.js';
@@ -16,14 +16,16 @@ import type { ProfileService } from '../core/profile-service.js';
 import type { RealtimeHub } from '../core/realtime-hub.js';
 import type { RecruitmentService } from '../core/recruitment-service.js';
 import type { ServiceTheme } from '../service/validation.js';
-import { getThemePalette, THEME_LABELS } from './components/Themes.js';
+import { ConfirmDialog } from './components/ConfirmDialog.js';
 import { CommandPalette, type PaletteCommand } from './design/CommandPalette.js';
-import { ClickableBox } from './design/pointer.js';
+import { ClickableBox, ModalBackdrop } from './design/pointer.js';
 import { ReportModal, type ReportTargetRequest } from './design/ReportModal.js';
 import {
   ActionButton,
   Divider,
+  KeyValueRow,
   ListRow,
+  ModalFrame,
   Panel,
   SpaceCard,
   StatusBadge,
@@ -33,10 +35,13 @@ import {
   GLYPHS,
   resolveBreakpoint,
   resolveDesignTokens,
+  THEME_LABELS,
   truncateByWidth,
+  type SemanticTokens,
 } from './design/tokens.js';
 import {
   computeStageDimensions,
+  INSPECTOR_WIDTH,
   WorkbenchShell,
   type RailNavItem,
 } from './design/WorkbenchShell.js';
@@ -116,6 +121,33 @@ export interface WorldAppProps {
   onExit?: () => void;
 }
 
+const HudFocusTimer = memo(function HudFocusTimer({
+  tokens,
+  baseSeconds,
+  anchorMs,
+}: {
+  tokens: SemanticTokens;
+  baseSeconds: number;
+  anchorMs: number;
+}) {
+  const [elapsed, setElapsed] = useState(0);
+
+  useEffect(() => {
+    setElapsed(0);
+    const timer = setInterval(() => {
+      setElapsed(Math.max(0, Math.floor((Date.now() - anchorMs) / 1000)));
+    }, 1000);
+    timer.unref?.();
+    return () => clearInterval(timer);
+  }, [baseSeconds, anchorMs]);
+
+  return (
+    <Text color={tokens.accent.primary} bold>
+      {GLYPHS.timer} {formatDurationHms(baseSeconds + elapsed)} 집중중
+    </Text>
+  );
+});
+
 export function resolveResponsiveDefaultMode(columns: number, rows: number): WorldViewMode {
   return columns >= 100 && rows >= 26 ? 'cards' : 'list';
 }
@@ -177,6 +209,7 @@ export function WorldApp({
   const [inspectorVisible, setInspectorVisible] = useState(true);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [helpVisible, setHelpVisible] = useState(false);
+  const [logoutConfirmOpen, setLogoutConfirmOpen] = useState(false);
   const [pendingReport, setPendingReport] = useState<ReportTargetRequest | null>(null);
   const [themeOverride, setThemeOverride] = useState<ServiceTheme | null>(null);
   const [themeTick, setThemeTick] = useState(0);
@@ -222,7 +255,6 @@ export function WorldApp({
   };
 
   const tokens = useMemo(() => resolveDesignTokens(activeTheme), [activeTheme]);
-  const legacyPalette = useMemo(() => getThemePalette(activeTheme), [activeTheme]);
 
   // Global Ctrl+C and Ctrl+K command palette shortcut
   useInput(
@@ -231,7 +263,15 @@ export function WorldApp({
         onExit?.();
         return;
       }
-      if (viewer && columns >= 80 && rows >= 24 && !pendingReport && key.ctrl && input === 'k') {
+      if (
+        viewer &&
+        columns >= 80 &&
+        rows >= 24 &&
+        !pendingReport &&
+        !logoutConfirmOpen &&
+        key.ctrl &&
+        input === 'k'
+      ) {
         setHelpVisible(false);
         setPaletteOpen(prev => !prev);
       }
@@ -288,28 +328,25 @@ export function WorldApp({
     );
   }, [realtimeHub]);
 
-  // Live focus timer in Top HUD (updates once per second only when actively focusing)
+  // Live focus timer summary (refetched only on focus events / screen changes; 1s tick lives in HudFocusTimer leaf)
   const activeFocusSummary = useMemo(() => {
     if (!focusService || !viewer || viewer.isGuest || !viewer.memberId) return null;
     void focusTick;
     try {
       const st = focusService.getFocusStatus(viewer.memberId);
-      return st.activeSession ? st : null;
+      return st.activeSession ? { baseSeconds: st.todayTotalSeconds, anchorMs: Date.now() } : null;
     } catch {
       return null;
     }
   }, [focusService, viewer, focusTick, screen]);
 
-  useEffect(() => {
-    if (!activeFocusSummary) return;
-    const timer = setInterval(() => setFocusTick(t => t + 1), 1000);
-    timer.unref?.();
-    return () => clearInterval(timer);
-  }, [Boolean(activeFocusSummary)]);
-
-  const focusTimerText = activeFocusSummary
-    ? `${formatDurationHms(activeFocusSummary.todayTotalSeconds)} 집중중`
-    : null;
+  const focusTimerNode = activeFocusSummary ? (
+    <HudFocusTimer
+      tokens={tokens}
+      baseSeconds={activeFocusSummary.baseSeconds}
+      anchorMs={activeFocusSummary.anchorMs}
+    />
+  ) : undefined;
 
   const liveOverview = useMemo(() => {
     if (!presenceService) return null;
@@ -656,6 +693,15 @@ export function WorldApp({
       });
     }
 
+    const performLogout = () => {
+      setLogoutConfirmOpen(false);
+      setScreen({ kind: 'world' });
+      setRailFocused(false);
+      setPaletteOpen(false);
+      setHelpVisible(false);
+      setViewer(null);
+    };
+
     entries.push({
       id: 'auth-switch',
       shortcut: 'L',
@@ -663,11 +709,13 @@ export function WorldApp({
       active: false,
       dividerBefore: true,
       onActivate: () => {
-        setScreen({ kind: 'world' });
-        setRailFocused(false);
-        setPaletteOpen(false);
-        setHelpVisible(false);
-        setViewer(null);
+        if (viewer && !viewer.isGuest) {
+          setPaletteOpen(false);
+          setHelpVisible(false);
+          setLogoutConfirmOpen(true);
+        } else {
+          performLogout();
+        }
       },
     });
 
@@ -775,6 +823,23 @@ export function WorldApp({
   }, [railEntries, viewMode, railVisible, inspectorVisible, personalSpaces, viewer]);
 
   const isTooSmall = columns < 80 || rows < 24;
+  const subscreenActive =
+    !isTooSmall && !paletteOpen && !helpVisible && !pendingReport && !logoutConfirmOpen;
+
+  useEffect(() => {
+    setRailCursor(prev => Math.max(0, Math.min(prev, Math.max(0, railEntries.length - 1))));
+  }, [railEntries.length]);
+
+  const moveRailCursor = (delta: -1 | 1) => {
+    setRailCursor(prev => {
+      let next = prev + delta;
+      while (next >= 0 && next < railEntries.length && railEntries[next]?.disabled) {
+        next += delta;
+      }
+      if (next < 0 || next >= railEntries.length) return prev;
+      return next;
+    });
+  };
 
   // Help modal input handler
   useInput(
@@ -783,18 +848,28 @@ export function WorldApp({
         setHelpVisible(false);
       }
     },
-    { isActive: !isTooSmall && viewer !== null && helpVisible && !paletteOpen },
+    { isActive: !isTooSmall && viewer !== null && helpVisible && !paletteOpen && !logoutConfirmOpen },
   );
 
   // World-level keyboard navigation (active only on world screen when no modal is open)
   useInput(
     (input, key) => {
-      if (isTooSmall || !viewer || screen.kind !== 'world' || paletteOpen || helpVisible) return;
+      if (
+        isTooSmall ||
+        !viewer ||
+        screen.kind !== 'world' ||
+        paletteOpen ||
+        helpVisible ||
+        logoutConfirmOpen
+      ) {
+        return;
+      }
 
       if (key.tab) {
         if (resolveBreakpoint(columns) === 'narrow') {
-          setRailVisible(prev => !prev);
-          setRailFocused(prev => !prev);
+          const next = !railFocused;
+          setRailVisible(next);
+          setRailFocused(next);
         } else if (railVisible) {
           setRailFocused(prev => !prev);
         }
@@ -877,15 +952,16 @@ export function WorldApp({
           return;
         }
         if (key.upArrow || input === 'k') {
-          setRailCursor(c => Math.max(0, c - 1));
+          moveRailCursor(-1);
           return;
         }
         if (key.downArrow || input === 'j') {
-          setRailCursor(c => Math.min(Math.max(0, railEntries.length - 1), c + 1));
+          moveRailCursor(1);
           return;
         }
         if (key.return) {
-          railEntries[railCursor]?.onActivate?.();
+          const entry = railEntries[railCursor];
+          if (entry && !entry.disabled) entry.onActivate?.();
           return;
         }
         return;
@@ -930,7 +1006,15 @@ export function WorldApp({
         }
       }
     },
-    { isActive: !isTooSmall && viewer !== null && screen.kind === 'world' && !paletteOpen && !helpVisible },
+    {
+      isActive:
+        !isTooSmall &&
+        viewer !== null &&
+        screen.kind === 'world' &&
+        !paletteOpen &&
+        !helpVisible &&
+        !logoutConfirmOpen,
+    },
   );
 
   // Fallback Escape handler for unwired placeholder screens
@@ -1013,7 +1097,7 @@ export function WorldApp({
         authService={authService}
         width={columns}
         height={rows}
-        theme={legacyPalette}
+        tokens={tokens}
         onAuthenticated={member => {
           setViewer({
             isGuest: false,
@@ -1066,6 +1150,7 @@ export function WorldApp({
             mode="archived"
             width={stageDims.stageWidth}
             height={stageDims.stageHeight}
+            active={subscreenActive}
             onBack={handleBackToWorld}
           />
         );
@@ -1081,6 +1166,7 @@ export function WorldApp({
             mode="space"
             width={stageDims.stageWidth}
             height={stageDims.stageHeight}
+            active={subscreenActive}
             onBack={handleBackToWorld}
             onReportTarget={
               moderationService
@@ -1115,6 +1201,7 @@ export function WorldApp({
             theme={activeTheme}
             width={stageDims.stageWidth}
             height={stageDims.stageHeight}
+            active={subscreenActive}
             onBack={handleBackToWorld}
           />
         );
@@ -1128,7 +1215,7 @@ export function WorldApp({
             theme={activeTheme}
             width={stageDims.stageWidth}
             height={stageDims.stageHeight}
-            active={!paletteOpen && !helpVisible && !pendingReport}
+            active={subscreenActive}
             onBack={handleBackToWorld}
             onOpenRecruitment={
               recruitmentService
@@ -1152,6 +1239,7 @@ export function WorldApp({
             theme={activeTheme}
             width={stageDims.stageWidth}
             height={stageDims.stageHeight}
+            active={subscreenActive}
             onBack={handleBackToWorld}
           />
         );
@@ -1170,7 +1258,7 @@ export function WorldApp({
             theme={activeTheme}
             width={stageDims.stageWidth}
             height={stageDims.stageHeight}
-            active={!paletteOpen && !helpVisible && !pendingReport}
+            active={subscreenActive}
             onBack={handleBackToWorld}
             onReportMessage={
               moderationService
@@ -1196,7 +1284,7 @@ export function WorldApp({
             theme={activeTheme}
             width={stageDims.stageWidth}
             height={stageDims.stageHeight}
-            active={!paletteOpen && !helpVisible}
+            active={subscreenActive}
             onBack={handleBackToWorld}
           />
         );
@@ -1216,7 +1304,7 @@ export function WorldApp({
             theme={activeTheme}
             width={stageDims.stageWidth}
             height={stageDims.stageHeight}
-            active={!paletteOpen && !helpVisible}
+            active={subscreenActive}
             onReturnToLobby={handleBackToWorld}
             onBack={handleBackToWorld}
           />
@@ -1235,6 +1323,7 @@ export function WorldApp({
             width={stageDims.stageWidth}
             height={stageDims.stageHeight}
             theme={activeTheme}
+            active={subscreenActive}
             onListGrants={
               integrationAuthService ? () => integrationAuthService.listGrants(memberId) : undefined
             }
@@ -1279,6 +1368,7 @@ export function WorldApp({
             width={stageDims.stageWidth}
             height={stageDims.stageHeight}
             theme={activeTheme}
+            active={subscreenActive}
             onBack={handleBackToWorld}
           />
         );
@@ -1291,6 +1381,7 @@ export function WorldApp({
             theme={activeTheme}
             width={stageDims.stageWidth}
             height={stageDims.stageHeight}
+            active={subscreenActive}
             onBack={handleBackToWorld}
           />
         );
@@ -1535,11 +1626,11 @@ export function WorldApp({
         ) : null}
 
         <Box marginTop={1}>
-          <Divider tokens={tokens} label="접속자" width={24} />
+          <Divider tokens={tokens} label="접속자" width={INSPECTOR_WIDTH - 2} />
         </Box>
         {onlineMembers.length === 0 && awayMembers.length === 0 ? (
           <Text color={tokens.ink.ink3}>
-            {GLYPHS.online} @{viewer.nickname} (현재 세션)
+            {GLYPHS.online} @{truncateByWidth(viewer.nickname, 14)} (현재)
           </Text>
         ) : (
           <>
@@ -1550,14 +1641,14 @@ export function WorldApp({
             ))}
             {awayMembers.slice(0, 3).map(m => (
               <Text key={m.memberId} color={tokens.status.warning} wrap="truncate-end">
-                {GLYPHS.away} @{truncateByWidth(m.nickname, 18)} (자리비움)
+                {GLYPHS.away} @{truncateByWidth(m.nickname, 12)} (자리비움)
               </Text>
             ))}
           </>
         )}
 
         <Box marginTop={1}>
-          <Divider tokens={tokens} label="조작" width={24} />
+          <Divider tokens={tokens} label="조작" width={INSPECTOR_WIDTH - 2} />
         </Box>
         <Text color={tokens.ink.ink4}>클릭 / Enter 입장</Text>
         <Text color={tokens.ink.ink4}>1-7 공간 즉시 점프</Text>
@@ -1567,7 +1658,7 @@ export function WorldApp({
     );
   };
 
-  // Overlay modal: Report Modal, Rounded Command Palette, or Rounded Help Sheet
+  // Overlay modal: Report Modal, Logout Confirm, Rounded Command Palette, or Rounded Help Sheet
   const overlayNode = pendingReport ? (
     <ReportModal
       tokens={tokens}
@@ -1577,6 +1668,34 @@ export function WorldApp({
       onSubmit={handleSubmitReport}
       onCancel={() => setPendingReport(null)}
     />
+  ) : logoutConfirmOpen ? (
+    <ModalBackdrop
+      width={columns}
+      height={rows}
+      backgroundColor={tokens.surface.canvas}
+      onDismiss={() => setLogoutConfirmOpen(false)}
+    >
+      <ClickableBox zIndex={110} onClick={() => {}} onWheel={() => {}}>
+        <ConfirmDialog
+          tokens={tokens}
+          title="로그아웃 확인"
+          message={`@${viewer.nickname} 세션에서 로그아웃하고 로그인 화면으로 이동할까요?`}
+          confirmLabel="로그아웃"
+          cancelLabel="취소"
+          destructive
+          width={Math.min(60, columns - 6)}
+          onConfirm={() => {
+            setLogoutConfirmOpen(false);
+            setScreen({ kind: 'world' });
+            setRailFocused(false);
+            setPaletteOpen(false);
+            setHelpVisible(false);
+            setViewer(null);
+          }}
+          onCancel={() => setLogoutConfirmOpen(false)}
+        />
+      </ClickableBox>
+    </ModalBackdrop>
   ) : paletteOpen ? (
     <CommandPalette
       tokens={tokens}
@@ -1586,54 +1705,58 @@ export function WorldApp({
       onClose={() => setPaletteOpen(false)}
     />
   ) : helpVisible ? (
-    <Box
-      flexDirection="column"
-      alignItems="center"
-      justifyContent="center"
+    <ModalFrame
+      tokens={tokens}
+      title="TERMINAL WORLD 조작 도움말"
+      shortcut="?"
       width={columns}
       height={rows}
-      backgroundColor={tokens.surface.canvas}
+      modalWidth={Math.min(68, columns - 4)}
+      onDismiss={() => setHelpVisible(false)}
     >
-      <Panel
-        tokens={tokens}
-        variant="rounded"
-        title="TERMINAL WORLD 조작 도움말"
-        shortcut="?"
-        focused
-        width={Math.min(68, columns - 4)}
-        paddingX={2}
-        paddingY={1}
-      >
+      <Text bold color={tokens.accent.primary}>
+        탐색 & 빠른 이동
+      </Text>
+      <KeyValueRow tokens={tokens} label="↑↓←→ / hjkl" value="공간 카드·목록 이동 (Enter 입장, Esc 복귀)" labelWidth={13} maxWidth={Math.min(62, columns - 10)} />
+      <KeyValueRow tokens={tokens} label="1 ~ 7" value="로비·카페·집중실·RoofTop·Living·OSS·모집 점프" labelWidth={13} maxWidth={Math.min(62, columns - 10)} />
+      <KeyValueRow tokens={tokens} label="Ctrl+K" value="커맨드 팔레트 & 실시간 테마 전환" labelWidth={13} maxWidth={Math.min(62, columns - 10)} />
+      <Box marginTop={1}>
         <Text bold color={tokens.accent.primary}>
-          마우스 & 키보드 메뉴 탐색
+          레이아웃 & 계정
         </Text>
-        <Text color={tokens.ink.ink1}>• 마우스 클릭 / 스크롤 : 공간 카드·좌측 레일·버튼 직접 클릭 및 스크롤</Text>
-        <Text color={tokens.ink.ink1}>• 방향키 / hjkl + Enter : 공간 카드·목록 선택 및 입장 (Esc 복귀)</Text>
-        <Text color={tokens.ink.ink1}>• 1~7 : 로비·카페·집중실·RoofTop·Living·OSS·모집 즉시 점프</Text>
-        <Text color={tokens.ink.ink1}>• Ctrl+K : 커맨드 팔레트 & 실시간 테마 전환</Text>
-        <Box marginTop={1}>
-          <Text bold color={tokens.accent.primary}>
-            레이아웃 & 계정
-          </Text>
-        </Box>
-        <Text color={tokens.ink.ink1}>• m : 공간 카드 메뉴 ↔ 목록 탐색 전환</Text>
-        <Text color={tokens.ink.ink1}>• Tab / [ : 좌측 공간 레일 포커스·토글 · i : 우측 인스펙터 토글</Text>
-        <Text color={tokens.ink.ink1}>• p : 내 개인공간 · a : 계정/보안 · g : 관리자 · Ctrl+C : 종료</Text>
-        <Box marginTop={1}>
-          <Text color={tokens.ink.ink3}>Esc 또는 ? 를 누르면 도움말이 닫힙니다.</Text>
-        </Box>
-      </Panel>
-    </Box>
+      </Box>
+      <KeyValueRow tokens={tokens} label="m" value="공간 카드 메뉴 ↔ 목록 탐색 전환" labelWidth={13} maxWidth={Math.min(62, columns - 10)} />
+      <KeyValueRow tokens={tokens} label="Tab / [" value="좌측 공간 레일 포커스·토글 · i 인스펙터 토글" labelWidth={13} maxWidth={Math.min(62, columns - 10)} />
+      <KeyValueRow tokens={tokens} label="p / a / g" value="내 개인공간 · 계정/보안 · 관리자 패널" labelWidth={13} maxWidth={Math.min(62, columns - 10)} />
+      <KeyValueRow tokens={tokens} label="L / Ctrl+C" value="로그아웃(확인) · 앱 종료" labelWidth={13} maxWidth={Math.min(62, columns - 10)} />
+      <Box marginTop={1}>
+        <Text color={tokens.ink.ink4}>Esc 또는 ? 를 누르면 도움말이 닫힙니다.</Text>
+      </Box>
+    </ModalFrame>
   ) : null;
 
+  const isNarrow = resolveBreakpoint(columns) === 'narrow';
   const worldHints: KeyHint[] =
     screen.kind === 'world'
       ? [
-          { key: '클릭/Enter', label: '입장' },
+          { key: 'Enter', label: '입장' },
           { key: '1-7', label: '점프' },
+          ...(isNarrow
+            ? [
+                {
+                  key: '[',
+                  label: '공간레일',
+                  onClick: () => {
+                    const next = !railFocused;
+                    setRailVisible(next);
+                    setRailFocused(next);
+                  },
+                },
+              ]
+            : []),
           {
             key: 'm',
-            label: viewMode === 'cards' ? '목록보기' : '카드보기',
+            label: viewMode === 'cards' ? '목록' : '카드',
             onClick: () => setViewMode(prev => (prev === 'cards' ? 'list' : 'cards')),
           },
           {
@@ -1666,7 +1789,7 @@ export function WorldApp({
         onlineCount: effectiveOnlineSummary?.onlineCount,
         awayCount: effectiveOnlineSummary?.awayCount,
         guestCount: effectiveOnlineSummary?.guestCount,
-        focusTimerText,
+        focusTimerNode,
       }}
       railItems={railEntries}
       railVisible={railVisible}

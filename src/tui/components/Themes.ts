@@ -24,20 +24,20 @@ export const THEME_ORDER: readonly ServiceTheme[] = DESIGN_THEME_ORDER;
 export const THEME_LABELS: Record<ServiceTheme, string> = DESIGN_THEME_LABELS;
 
 function buildPalette(theme: ServiceTheme): ThemePalette {
-  const t = resolveDesignTokens(theme, { noColor: false });
+  const t = resolveDesignTokens(theme);
   return {
     id: t.id,
     label: t.label,
-    background: t.bg.base ?? '#141413',
-    panel: t.bg.surface ?? '#1B1B19',
-    text: t.fg.primary ?? '#EAE6DF',
-    muted: t.fg.muted ?? '#7A756B',
-    accent: t.accent.primary ?? '#D98A4E',
-    border: t.border.inactive ?? '#383631',
-    selected: t.bg.selected ?? '#2E2B25',
-    success: t.status.success ?? '#8FB573',
-    warning: t.status.warning ?? '#E2B55A',
-    error: t.status.error ?? '#D66A63',
+    background: t.bg.base ?? '',
+    panel: t.bg.surface ?? '',
+    text: t.fg.primary ?? '',
+    muted: t.fg.muted ?? '',
+    accent: t.accent.primary ?? '',
+    border: t.border.inactive ?? '',
+    selected: t.bg.selected ?? '',
+    success: t.status.success ?? '',
+    warning: t.status.warning ?? '',
+    error: t.status.error ?? '',
   };
 }
 
@@ -49,5 +49,5 @@ export const TUI_THEMES: Record<ServiceTheme, ThemePalette> = {
 };
 
 export function getThemePalette(theme: ServiceTheme = 'dark'): ThemePalette {
-  return TUI_THEMES[theme] ?? TUI_THEMES.dark;
+  return buildPalette(theme);
 }

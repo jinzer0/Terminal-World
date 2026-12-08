@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Box, Text, useInput } from 'ink';
-import { GLYPHS, truncateByWidth, type SemanticTokens } from './tokens.js';
-import { Divider, ListRow, Panel } from './primitives.js';
+import { dropLastGrapheme, GLYPHS, truncateByWidth, type SemanticTokens } from './tokens.js';
+import { computeScrollWindow, Divider, ListRow, ModalFrame } from './primitives.js';
 
 export interface PaletteCommand {
   id: string;
@@ -68,7 +68,7 @@ export function CommandPalette({
       return;
     }
     if (key.backspace || key.delete) {
-      setQuery(prev => prev.slice(0, -1));
+      setQuery(prev => dropLastGrapheme(prev));
       return;
     }
     if (!key.ctrl && !key.meta && input && input.length > 0) {
@@ -78,68 +78,68 @@ export function CommandPalette({
 
   const modalWidth = Math.max(44, Math.min(72, width - 6));
   const maxVisible = Math.max(4, Math.min(12, height - 10));
-  const start = Math.max(
-    0,
-    Math.min(cursor - Math.floor(maxVisible / 2), Math.max(0, filtered.length - maxVisible)),
-  );
-  const visible = filtered.slice(start, start + maxVisible);
+  const win = computeScrollWindow(filtered.length, cursor, maxVisible);
+  const visible = filtered.slice(win.start, win.end);
 
   return (
-    <Box
-      flexDirection="column"
-      alignItems="center"
-      justifyContent="center"
+    <ModalFrame
+      tokens={tokens}
+      title="커맨드 팔레트"
+      shortcut="Ctrl+K"
+      rightMeta={`${filtered.length}/${commands.length}${win.hasAbove || win.hasBelow ? ` ${win.hasAbove ? '↑' : ''}${win.hasBelow ? '↓' : ''}` : ''}`}
       width={width}
       height={height}
-      backgroundColor={tokens.surface.canvas}
+      modalWidth={modalWidth}
+      onDismiss={onClose}
     >
-      <Panel
-        tokens={tokens}
-        variant="rounded"
-        title="커맨드 팔레트"
-        shortcut="Ctrl+K"
-        rightMeta={`${filtered.length}/${commands.length}`}
-        focused
-        width={modalWidth}
-        paddingX={2}
-        paddingY={1}
-      >
-        <Box marginY={0}>
-          <Text color={tokens.accent.primary} bold>
-            {GLYPHS.pointer}{' '}
-          </Text>
-          <Text color={query ? tokens.ink.ink1 : tokens.ink.ink4}>
-            {query ? truncateByWidth(query, modalWidth - 10) : '공간 이름, 명령어, 테마 검색...'}
-          </Text>
-        </Box>
-        <Divider tokens={tokens} width={modalWidth - 6} />
-        {visible.length === 0 ? (
-          <Text color={tokens.ink.ink3}>{GLYPHS.info} 일치하는 명령이 없습니다.</Text>
-        ) : (
-          visible.map((cmd, idx) => {
-            const actualIdx = start + idx;
-            return (
-              <ListRow
-                key={cmd.id}
-                tokens={tokens}
-                selected={actualIdx === cursor}
-                primary={cmd.label}
-                secondary={cmd.description}
-                right={cmd.shortcut ? `[${cmd.shortcut}]` : cmd.category}
-                width={modalWidth - 6}
-                onClick={() => {
-                  onClose();
-                  cmd.onSelect();
-                }}
-              />
-            );
-          })
-        )}
-        <Divider tokens={tokens} width={modalWidth - 6} />
-        <Text color={tokens.ink.ink4}>
-          ↑/↓ 이동 · 클릭/Enter 실행 · Esc 닫기
+      <Box marginY={0}>
+        <Text color={tokens.accent.primary} bold>
+          {GLYPHS.pointer}{' '}
         </Text>
-      </Panel>
-    </Box>
+        <Text color={query ? tokens.ink.ink1 : tokens.ink.ink4}>
+          {query ? truncateByWidth(query, modalWidth - 10) : '공간 이름, 명령어, 테마 검색...'}
+        </Text>
+        <Text color={tokens.accent.primary}>█</Text>
+      </Box>
+      <Divider tokens={tokens} width={modalWidth - 6} />
+      {visible.length === 0 ? (
+        <Text color={tokens.ink.ink3}>{GLYPHS.info} 일치하는 명령이 없습니다. (Esc 닫기)</Text>
+      ) : (
+        visible.map((cmd, idx) => {
+          const actualIdx = win.start + idx;
+          return (
+            <ListRow
+              key={cmd.id}
+              tokens={tokens}
+              selected={actualIdx === cursor}
+              primary={cmd.label}
+              secondary={cmd.description}
+              right={cmd.shortcut ? `[${cmd.shortcut}]` : cmd.category}
+              width={modalWidth - 6}
+              zIndex={120}
+              onClick={() => {
+                onClose();
+                cmd.onSelect();
+              }}
+            />
+          );
+        })
+      )}
+      <Divider tokens={tokens} width={modalWidth - 6} />
+      <Box flexDirection="row" gap={2}>
+        <Box flexDirection="row">
+          <Text bold color={tokens.accent.primary}>↑/↓</Text>
+          <Text color={tokens.ink.ink3}> 이동</Text>
+        </Box>
+        <Box flexDirection="row">
+          <Text bold color={tokens.accent.primary}>Enter</Text>
+          <Text color={tokens.ink.ink3}> 실행</Text>
+        </Box>
+        <Box flexDirection="row">
+          <Text bold color={tokens.accent.primary}>Esc</Text>
+          <Text color={tokens.ink.ink3}> 닫기</Text>
+        </Box>
+      </Box>
+    </ModalFrame>
   );
 }
