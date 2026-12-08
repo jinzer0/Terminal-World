@@ -114,7 +114,7 @@ export interface WorldAppProps {
   realtimeHub?: RealtimeHub;
   sessionId?: string | null;
   initialViewer?: SpaceViewer | null;
-  theme?: ServiceTheme;
+  theme?: TuiThemeId;
   onlineAvatars?: readonly RemoteAvatar[];
   worldCounts?: WorldCounts;
   onlineSummary?: { onlineCount: number; awayCount: number; guestCount: number };
@@ -189,7 +189,7 @@ export function WorldApp({
   realtimeHub,
   sessionId = null,
   initialViewer = null,
-  theme = 'dark',
+  theme = 'catppuccin-mocha',
   worldCounts,
   onlineSummary,
   renderScreen,

@@ -878,7 +878,7 @@ export function AuthGateScreen({
 
           <Box
             flexDirection="column"
-            flexGrow={1}
+            width={formPaneWidth}
             height={bodyHeight}
             backgroundColor={t.surface.canvas}
             paddingX={3}
@@ -886,18 +886,18 @@ export function AuthGateScreen({
             justifyContent="center"
             overflow="hidden"
           >
-            <Box marginBottom={0}>
+            <Box flexDirection="column" width={formInnerWidth}>
               <TabBar
                 tokens={t}
                 items={MODE_TABS}
                 activeId={mode}
                 focused={activeField === 'tabs'}
-                compact={formPaneWidth < 60}
+                compact={formPaneWidth < 68}
                 onSelect={id => switchMode(id as AuthGateMode)}
               />
+              <Divider tokens={t} width={formInnerWidth} />
+              {renderFormBody()}
             </Box>
-            <Divider tokens={t} width={formInnerWidth} />
-            {renderFormBody()}
           </Box>
         </Box>
 

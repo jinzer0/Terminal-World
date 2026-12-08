@@ -599,7 +599,7 @@ export function TabBar({
   onSelect,
 }: TabBarProps) {
   return (
-    <Box flexDirection="row" gap={compact ? 1 : 2} overflow="hidden">
+    <Box flexDirection="row" gap={compact ? 1 : 2} height={1} flexShrink={0}>
       {items.map(item => {
         const isActive = item.id === activeId;
         const text = compact && item.compactLabel ? item.compactLabel : item.label;
@@ -609,6 +609,7 @@ export function TabBar({
             key={item.id}
             onClick={onSelect ? () => onSelect(item.id) : undefined}
             flexDirection="row"
+            flexShrink={0}
             paddingX={compact ? 0 : 1}
             backgroundColor={
               isActive && !tokens.noColor
@@ -623,7 +624,6 @@ export function TabBar({
               underline={isActive && !focused && !tokens.noColor}
               inverse={isActive && (tokens.noColor || focused)}
               color={isActive ? tokens.accent.primary : tokens.ink.ink3}
-              wrap="truncate-end"
             >
               {isActive ? `${GLYPHS.accentBar} ` : ''}
               {label}
