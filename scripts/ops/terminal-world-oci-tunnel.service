@@ -1,0 +1,13 @@
+[Unit]
+Description=Terminal-World OCI Reverse SSH Tunnel
+After=network-online.target terminal-world-server.service
+Wants=terminal-world-server.service
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/ssh -N -T -o BatchMode=yes -o ExitOnForwardFailure=yes -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -i __TW_OCI_KEY__ -R __TW_REMOTE_BIND_HOST__:__TW_REMOTE_PORT__:127.0.0.1:__TW_SSH_PORT__ __TW_OCI_USER__@__TW_OCI_HOST__
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target
