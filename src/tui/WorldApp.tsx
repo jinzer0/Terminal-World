@@ -17,7 +17,6 @@ import type { RealtimeHub } from '../core/realtime-hub.js';
 import type { RecruitmentService } from '../core/recruitment-service.js';
 import type { ServiceTheme } from '../service/validation.js';
 import { ConfirmDialog } from './components/ConfirmDialog.js';
-import { WorldMapView } from './components/WorldMapView.js';
 import { CommandPalette, type PaletteCommand } from './design/CommandPalette.js';
 import { ClickableBox, ModalBackdrop } from './design/pointer.js';
 import { ReportModal, type ReportTargetRequest } from './design/ReportModal.js';
@@ -61,19 +60,9 @@ import { OssDiscoveryScreen } from './screens/OssDiscoveryScreen.js';
 import { PersonalSpaceScreen, type SpaceViewer } from './screens/PersonalSpaceScreen.js';
 import { RecruitmentScreen } from './screens/RecruitmentScreen.js';
 import { RoofTopScreen } from './screens/RoofTopScreen.js';
-import {
-  buildWorldMap,
-  computeCameraViewport,
-  getAdjacentSpace,
-  moveAvatar,
-  PUBLIC_SPACES,
-  type AvatarFacing,
-  type CameraViewport,
-  type RemoteAvatar,
-  type WorldCounts,
-} from './world-map.js';
+import { PUBLIC_SPACES, type RemoteAvatar, type WorldCounts } from './world-map.js';
 
-export type WorldViewMode = '2.5d' | 'cards' | 'list';
+export type WorldViewMode = 'cards' | 'list';
 
 export type ActiveWorldScreen =
   | { kind: 'world' }
@@ -160,21 +149,11 @@ const HudFocusTimer = memo(function HudFocusTimer({
 });
 
 export function resolveResponsiveDefaultMode(columns: number, rows: number): WorldViewMode {
-  return columns >= 120 && rows >= 30 ? '2.5d' : 'list';
-}
-
-function cycleWorldViewMode(current: WorldViewMode, columns: number, rows: number): WorldViewMode {
-  if (columns >= 120 && rows >= 30) {
-    if (current === '2.5d') return 'list';
-    if (current === 'list') return 'cards';
-    return '2.5d';
-  }
-  return current === 'list' ? 'cards' : 'list';
+  return columns >= 100 && rows >= 26 ? 'cards' : 'list';
 }
 
 function getScreenBadge(screen: ActiveWorldScreen, viewMode: WorldViewMode): string {
   if (screen.kind === 'world') {
-    if (viewMode === '2.5d') return '2.5D 월드';
     return viewMode === 'cards' ? '공간 카드' : '목록 탐색';
   }
   if (screen.kind === 'account') return '계정·보안';
@@ -204,7 +183,6 @@ export function WorldApp({
   sessionId = null,
   initialViewer = null,
   theme = 'dark',
-  onlineAvatars,
   worldCounts,
   onlineSummary,
   renderScreen,
@@ -212,7 +190,6 @@ export function WorldApp({
   onGuestEnter,
   onRecover,
   onEnterSpace,
-  onMoveAvatar,
   onSessionOpened,
   onExit,
 }: WorldAppProps) {
@@ -395,15 +372,15 @@ export function WorldApp({
   const [viewMode, setViewMode] = useState<WorldViewMode>(() =>
     resolveResponsiveDefaultMode(columns, rows),
   );
-  const prevTerminalBucketRef = useRef<'2.5d' | 'list'>(
-    columns >= 120 && rows >= 30 ? '2.5d' : 'list',
+  const prevTerminalBucketRef = useRef<'cards' | 'list'>(
+    columns >= 100 && rows >= 26 ? 'cards' : 'list',
   );
   const [cursor, setCursor] = useState(0);
 
-  // Auto-fallback to list mode when terminal shrinks below 120x30 (e.g. 80x24), and restore 2.5D when grown back
+  // Auto-fallback to list mode when terminal shrinks to 80x24, and restore cards when grown back
   useEffect(() => {
     if (columns < 80 || rows < 24) return;
-    const bucket: '2.5d' | 'list' = columns >= 120 && rows >= 30 ? '2.5d' : 'list';
+    const bucket: 'cards' | 'list' = columns >= 100 && rows >= 26 ? 'cards' : 'list';
     if (bucket !== prevTerminalBucketRef.current) {
       prevTerminalBucketRef.current = bucket;
       setViewMode(bucket);
@@ -422,99 +399,11 @@ export function WorldApp({
     [personalSpaces, viewer],
   );
 
-  const worldMap = useMemo(() => buildWorldMap(personalSpaces), [personalSpaces]);
-  const [playerPos, setPlayerPos] = useState<{ x: number; y: number }>(() => ({
-    ...worldMap.defaultSpawn,
-  }));
-  const [playerFacing, setPlayerFacing] = useState<AvatarFacing>('down');
-
-  // Keep playerPos inside bounds if personal spaces change map dimensions
-  useEffect(() => {
-    setPlayerPos(prev => {
-      if (prev.x < 0 || prev.x >= worldMap.width || prev.y < 0 || prev.y >= worldMap.height) {
-        return { ...worldMap.defaultSpawn };
-      }
-      return prev;
-    });
-  }, [worldMap]);
-
   const stageDims = computeStageDimensions(columns, rows, {
     railVisible,
     inspectorVisible: inspectorVisible && screen.kind === 'world',
     hasNotice: Boolean(statusNotice?.message),
   });
-
-  const mapViewportWidth = Math.max(20, stageDims.stageWidth);
-  const mapViewportHeight = Math.max(6, stageDims.stageHeight - (stageDims.stageHeight >= 10 ? 3 : 2));
-  const cameraRef = useRef<CameraViewport | undefined>(undefined);
-  const camera = useMemo(() => {
-    const next = computeCameraViewport(
-      worldMap,
-      playerPos,
-      mapViewportWidth,
-      mapViewportHeight,
-      cameraRef.current,
-    );
-    cameraRef.current = next;
-    return next;
-  }, [worldMap, playerPos, mapViewportWidth, mapViewportHeight]);
-
-  const adjacentSpace = useMemo(
-    () => getAdjacentSpace(worldMap, playerPos.x, playerPos.y),
-    [worldMap, playerPos],
-  );
-
-  const effectiveRemoteAvatars: readonly RemoteAvatar[] = useMemo(() => {
-    if (onlineAvatars) return onlineAvatars;
-    if (!liveOverview) return [];
-    const list: RemoteAvatar[] = [];
-    for (const av of liveOverview.activeAvatars) {
-      if (effectiveSessionId && av.sessionId === effectiveSessionId) continue;
-      if (viewer && !viewer.isGuest && viewer.memberId && av.memberId === viewer.memberId) continue;
-      list.push({
-        sessionId: av.sessionId,
-        memberId: av.memberId,
-        nickname: av.nickname ?? '게스트',
-        x: av.worldX,
-        y: av.worldY,
-        spaceId: av.spaceId,
-        away: av.status === 'away' || av.spaceId === 'space:living',
-      });
-    }
-    return list;
-  }, [onlineAvatars, liveOverview, effectiveSessionId, viewer]);
-
-  const effectiveWorldCounts: WorldCounts | undefined = useMemo(() => {
-    if (!liveOverview && !worldCounts) return undefined;
-    const bySpaceId: Record<string, string | number> = { ...(worldCounts?.bySpaceId ?? {}) };
-    if (liveOverview) {
-      const tally = new Map<string, number>();
-      for (const av of liveOverview.activeAvatars) {
-        tally.set(av.spaceId, (tally.get(av.spaceId) ?? 0) + 1);
-      }
-      for (const [sid, count] of tally.entries()) {
-        if (bySpaceId[sid] === undefined) {
-          bySpaceId[sid] = count;
-        }
-      }
-    }
-    return { bySpaceId };
-  }, [liveOverview, worldCounts]);
-
-  const handleMoveAvatarStep = (dx: number, dy: number, facing: AvatarFacing) => {
-    setPlayerFacing(facing);
-    const res = moveAvatar(worldMap, playerPos, dx, dy);
-    if (!res.moved) return;
-    setPlayerPos({ x: res.x, y: res.y });
-    onMoveAvatar?.(res.x, res.y);
-    if (presenceService && effectiveSessionId) {
-      try {
-        presenceService.moveAvatar(effectiveSessionId, res.x, res.y);
-      } catch {
-        // Ignore stale session during local transitions
-      }
-    }
-  };
 
   const gridCols = stageDims.stageWidth >= 84 ? 3 : stageDims.stageWidth >= 52 ? 2 : 1;
 
@@ -689,11 +578,11 @@ export function WorldApp({
       {
         id: 'world',
         shortcut: 'M',
-        label: viewMode === '2.5d' ? '2.5D 월드' : viewMode === 'cards' ? '공간 카드' : '목록 탐색',
+        label: viewMode === 'cards' ? '공간 카드' : '목록 탐색',
         active: screen.kind === 'world',
         onActivate: () => {
           if (screen.kind === 'world') {
-            setViewMode(prev => cycleWorldViewMode(prev, columns, rows));
+            setViewMode(prev => (prev === 'cards' ? 'list' : 'cards'));
           } else {
             handleBackToWorld();
           }
@@ -854,25 +743,16 @@ export function WorldApp({
         onSelect: e.onActivate!,
       }));
 
-    const nextViewMode = cycleWorldViewMode(viewMode, columns, rows);
     cmds.push(
       {
         id: 'action:toggle-mode',
-        label:
-          nextViewMode === 'list'
-            ? '목록 탐색 보기로 전환'
-            : nextViewMode === 'cards'
-              ? '공간 카드 메뉴로 전환'
-              : '2.5D 월드로 전환',
-        description:
-          columns >= 120 && rows >= 30
-            ? '홈 화면 표시 방식 변경 (2.5D / 목록 / 카드)'
-            : '홈 화면 표시 방식 변경 (목록 / 카드)',
+        label: viewMode === 'cards' ? '목록 탐색 보기로 전환' : '공간 카드 메뉴로 전환',
+        description: '홈 화면 표시 방식 변경',
         shortcut: 'm',
         category: '보기',
         onSelect: () => {
           setScreen({ kind: 'world' });
-          setViewMode(prev => cycleWorldViewMode(prev, columns, rows));
+          setViewMode(prev => (prev === 'cards' ? 'list' : 'cards'));
         },
       },
       {
@@ -1021,11 +901,11 @@ export function WorldApp({
       }
 
       if (input === 'm' || input === 'M') {
-        setViewMode(prev => cycleWorldViewMode(prev, columns, rows));
+        setViewMode(prev => (prev === 'cards' ? 'list' : 'cards'));
         return;
       }
 
-      // Direct jump keys (1-7, p, a/A, g)
+      // Direct jump keys (1-7, p, a, g)
       const jumpMap: Record<string, string> = {
         '1': 'space:lobby',
         '2': 'space:cafe',
@@ -1046,8 +926,7 @@ export function WorldApp({
         return;
       }
 
-      // In 2.5D mode (when stage is focused), lowercase 'a' moves avatar left; uppercase 'A' still opens account.
-      if (input === 'A' || (input === 'a' && (railFocused || viewMode !== '2.5d'))) {
+      if (input === 'a' || input === 'A') {
         railEntries.find(e => e.id === 'account')?.onActivate?.();
         return;
       }
@@ -1088,36 +967,8 @@ export function WorldApp({
         return;
       }
 
-      // Main Stage navigation (2.5D Spatial World, 2D Card Grid, or 1D List)
-      if (viewMode === '2.5d') {
-        if (key.upArrow || input === 'w' || input === 'W' || input === 'k') {
-          handleMoveAvatarStep(0, -1, 'up');
-          return;
-        }
-        if (key.downArrow || input === 's' || input === 'S' || input === 'j') {
-          handleMoveAvatarStep(0, 1, 'down');
-          return;
-        }
-        if (key.leftArrow || input === 'a' || input === 'h') {
-          handleMoveAvatarStep(-1, 0, 'left');
-          return;
-        }
-        if (key.rightArrow || input === 'd' || input === 'D' || input === 'l') {
-          handleMoveAvatarStep(1, 0, 'right');
-          return;
-        }
-        if (key.return) {
-          if (adjacentSpace) {
-            enterTarget({ kind: 'space', spaceId: adjacentSpace.space.id });
-          } else {
-            setStatusNotice({
-              tone: 'info',
-              message: '공간 출입구([문]) 앞으로 이동한 뒤 Enter를 누르거나 숫자키 1-7로 이동하세요.',
-            });
-          }
-          return;
-        }
-      } else if (viewMode === 'cards') {
+      // Main Stage navigation (2D Card Grid or 1D List)
+      if (viewMode === 'cards') {
         if (key.leftArrow || input === 'h') {
           setCursor(c => Math.max(0, c - 1));
           return;
@@ -1562,31 +1413,8 @@ export function WorldApp({
       );
     }
 
-    // World Home Stage: 2.5D Spatial World, Interactive Rounded Space Card Grid, OR Compact Clickable List
+    // World Home Stage: Interactive Rounded Space Card Grid OR Compact Clickable List
     const innerWidth = Math.max(24, stageDims.stageWidth - 4);
-
-    if (viewMode === '2.5d') {
-      return (
-        <WorldMapView
-          map={worldMap}
-          tokens={tokens}
-          width={stageDims.stageWidth}
-          height={stageDims.stageHeight}
-          playerX={playerPos.x}
-          playerY={playerPos.y}
-          playerFacing={playerFacing}
-          playerNickname={viewer.nickname}
-          remoteAvatars={effectiveRemoteAvatars}
-          counts={effectiveWorldCounts}
-          camera={camera}
-          adjacentSpace={adjacentSpace}
-          focused={!railFocused}
-          onEnterSpace={spaceId => enterTarget({ kind: 'space', spaceId })}
-          onSwitchMode={nextMode => setViewMode(nextMode)}
-          onOpenPalette={() => setPaletteOpen(true)}
-        />
-      );
-    }
 
     if (viewMode === 'cards') {
       const cardHeight = 6;
@@ -1636,13 +1464,6 @@ export function WorldApp({
               </Text>
             </Box>
             <Box flexDirection="row" gap={1}>
-              {columns >= 120 && rows >= 30 ? (
-                <ActionButton
-                  tokens={tokens}
-                  label="2.5D"
-                  onClick={() => setViewMode('2.5d')}
-                />
-              ) : null}
               <ActionButton
                 tokens={tokens}
                 label="카드"
@@ -1722,13 +1543,6 @@ export function WorldApp({
             </Text>
           </Box>
           <Box flexDirection="row" gap={1}>
-            {columns >= 120 && rows >= 30 ? (
-              <ActionButton
-                tokens={tokens}
-                label="2.5D"
-                onClick={() => setViewMode('2.5d')}
-              />
-            ) : null}
             <ActionButton
               tokens={tokens}
               label="카드"
@@ -1773,13 +1587,7 @@ export function WorldApp({
   const renderInspector = (): ReactNode => {
     if (screen.kind !== 'world') return null;
 
-    const adjacentEntry =
-      viewMode === '2.5d' && adjacentSpace
-        ? menuItems.find(
-            item => item.target.kind === 'space' && item.target.spaceId === adjacentSpace.space.id,
-          ) ?? null
-        : null;
-    const selectedEntry = adjacentEntry ?? menuItems[cursor] ?? null;
+    const selectedEntry = menuItems[cursor] ?? null;
     const onlineMembers = liveOverview?.onlineMembers ?? [];
     const awayMembers = liveOverview?.awayMembers ?? [];
 
@@ -1909,7 +1717,7 @@ export function WorldApp({
       <Text bold color={tokens.accent.primary}>
         탐색 & 빠른 이동
       </Text>
-      <KeyValueRow tokens={tokens} label="↑↓←→ / WASD" value="2.5D 아바타 이동 · 카드/목록 선택 (Enter 입장, Esc 복귀)" labelWidth={13} maxWidth={Math.min(62, columns - 10)} />
+      <KeyValueRow tokens={tokens} label="↑↓←→ / hjkl" value="공간 카드·목록 이동 (Enter 입장, Esc 복귀)" labelWidth={13} maxWidth={Math.min(62, columns - 10)} />
       <KeyValueRow tokens={tokens} label="1 ~ 7" value="로비·카페·집중실·RoofTop·Living·OSS·모집 점프" labelWidth={13} maxWidth={Math.min(62, columns - 10)} />
       <KeyValueRow tokens={tokens} label="Ctrl+K" value="커맨드 팔레트 & 실시간 테마 전환" labelWidth={13} maxWidth={Math.min(62, columns - 10)} />
       <Box marginTop={1}>
@@ -1917,7 +1725,7 @@ export function WorldApp({
           레이아웃 & 계정
         </Text>
       </Box>
-      <KeyValueRow tokens={tokens} label="m" value="2.5D 월드 ↔ 목록 탐색 ↔ 공간 카드 전환" labelWidth={13} maxWidth={Math.min(62, columns - 10)} />
+      <KeyValueRow tokens={tokens} label="m" value="공간 카드 메뉴 ↔ 목록 탐색 전환" labelWidth={13} maxWidth={Math.min(62, columns - 10)} />
       <KeyValueRow tokens={tokens} label="Tab / [" value="좌측 공간 레일 포커스·토글 · i 인스펙터 토글" labelWidth={13} maxWidth={Math.min(62, columns - 10)} />
       <KeyValueRow tokens={tokens} label="p / a / g" value="내 개인공간 · 계정/보안 · 관리자 패널" labelWidth={13} maxWidth={Math.min(62, columns - 10)} />
       <KeyValueRow tokens={tokens} label="L / Ctrl+C" value="로그아웃(확인) · 앱 종료" labelWidth={13} maxWidth={Math.min(62, columns - 10)} />
@@ -1948,11 +1756,8 @@ export function WorldApp({
             : []),
           {
             key: 'm',
-            label: (() => {
-              const next = cycleWorldViewMode(viewMode, columns, rows);
-              return next === 'list' ? '목록' : next === 'cards' ? '카드' : '2.5D';
-            })(),
-            onClick: () => setViewMode(prev => cycleWorldViewMode(prev, columns, rows)),
+            label: viewMode === 'cards' ? '목록' : '카드',
+            onClick: () => setViewMode(prev => (prev === 'cards' ? 'list' : 'cards')),
           },
           {
             key: 'Ctrl+K',
