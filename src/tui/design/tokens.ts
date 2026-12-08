@@ -54,7 +54,44 @@ export const SPACE = {
   none: 0,
   xs: 1,
   sm: 2,
+  md: 3,
+  lg: 4,
 } as const;
+
+export const LAYOUT = {
+  minCols: 80,
+  minRows: 24,
+  railWidth: 22,
+  inspectorWidth: 28,
+  splitThreshold: 88,
+  maxReadingWidth: 88,
+} as const;
+
+export type TypographyRole = 'heading' | 'subheading' | 'body' | 'meta' | 'caption' | 'keycap';
+
+export interface TypographyStyle {
+  bold?: boolean;
+  dimColor?: boolean;
+  underline?: boolean;
+  color: string | undefined;
+}
+
+export function resolveTypography(tokens: SemanticTokens, role: TypographyRole): TypographyStyle {
+  switch (role) {
+    case 'heading':
+      return { bold: true, color: tokens.ink.ink1 };
+    case 'subheading':
+      return { bold: true, color: tokens.ink.ink2 };
+    case 'body':
+      return { color: tokens.ink.ink1 };
+    case 'meta':
+      return { color: tokens.ink.ink3, dimColor: tokens.noColor };
+    case 'caption':
+      return { color: tokens.ink.ink4, dimColor: tokens.noColor };
+    case 'keycap':
+      return { bold: true, color: tokens.accent.primary };
+  }
+}
 
 export const GLYPHS = {
   online: '●',
@@ -219,7 +256,13 @@ const THEME_SEEDS: Record<ServiceTheme, ThemeSeed> = {
 };
 
 export function isNoColorEnv(env: NodeJS.ProcessEnv = process.env): boolean {
-  return typeof env.NO_COLOR === 'string' && env.NO_COLOR.length > 0;
+  if (typeof env.NO_COLOR === 'string' && env.NO_COLOR.length > 0) return true;
+  if (env.TERM === 'dumb') return true;
+  return false;
+}
+
+export function isReducedMotionEnv(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env.REDUCE_MOTION === '1' || env.CI === 'true' || env.TERM === 'dumb';
 }
 
 export function resolveDesignTokens(
@@ -290,6 +333,21 @@ export function sanitizeDisplayText(raw: string): string {
 
 const graphemeSegmenter = new Intl.Segmenter('ko', { granularity: 'grapheme' });
 
+export function splitGraphemes(raw: string): string[] {
+  return Array.from(graphemeSegmenter.segment(raw), seg => seg.segment);
+}
+
+export function dropLastGrapheme(raw: string): string {
+  if (!raw) return '';
+  const segments = splitGraphemes(raw);
+  if (segments.length <= 1) return '';
+  return segments.slice(0, -1).join('');
+}
+
+export function displayWidth(raw: string): number {
+  return stringWidth(sanitizeDisplayText(raw));
+}
+
 /**
  * Truncate text cleanly on grapheme boundaries according to terminal cell width.
  */
@@ -313,6 +371,31 @@ export function truncateByWidth(raw: string, maxWidth: number, ellipsis = '…')
     used += w;
   }
   return out + ellipsis;
+}
+
+/**
+ * Slice a string by display-column offset and max display-column width,
+ * staying on grapheme cluster boundaries.
+ */
+export function sliceByWidth(raw: string, startCol: number, maxWidth: number): string {
+  const safe = sanitizeDisplayText(raw);
+  if (maxWidth <= 0) return '';
+  const start = Math.max(0, startCol);
+  let col = 0;
+  let used = 0;
+  let out = '';
+  for (const seg of graphemeSegmenter.segment(safe)) {
+    const w = stringWidth(seg.segment);
+    if (col + w <= start) {
+      col += w;
+      continue;
+    }
+    if (used + w > maxWidth) break;
+    out += seg.segment;
+    col += w;
+    used += w;
+  }
+  return out;
 }
 
 export function padByWidth(raw: string, targetWidth: number): string {

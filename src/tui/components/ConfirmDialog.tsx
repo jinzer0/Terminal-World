@@ -1,6 +1,8 @@
 import { useState } from 'react';
 import { Box, Text, useInput } from 'ink';
-import { getThemePalette, type ThemePalette } from './Themes.js';
+import { ActionButton, Divider } from '../design/primitives.js';
+import { GLYPHS, resolveDesignTokens, type SemanticTokens } from '../design/tokens.js';
+import type { ThemePalette } from './Themes.js';
 
 export interface ConfirmDialogProps {
   title: string;
@@ -8,6 +10,9 @@ export interface ConfirmDialogProps {
   confirmLabel?: string;
   cancelLabel?: string;
   destructive?: boolean;
+  active?: boolean;
+  width?: number;
+  tokens?: SemanticTokens;
   theme?: ThemePalette;
   onConfirm: () => void;
   onCancel: () => void;
@@ -19,65 +24,88 @@ export function ConfirmDialog({
   confirmLabel = '확인',
   cancelLabel = '취소',
   destructive = false,
-  theme = getThemePalette('dark'),
+  active = true,
+  width,
+  tokens,
+  theme,
   onConfirm,
   onCancel,
 }: ConfirmDialogProps) {
   const [selected, setSelected] = useState<'confirm' | 'cancel'>('cancel');
+  const t = tokens ?? resolveDesignTokens(theme?.id ?? 'dark');
 
-  useInput((input, key) => {
-    if (key.escape || input === 'n' || input === 'N') {
-      onCancel();
-      return;
-    }
-    if (key.leftArrow || key.rightArrow || key.tab) {
-      setSelected(prev => (prev === 'confirm' ? 'cancel' : 'confirm'));
-      return;
-    }
-    if (key.return) {
-      if (selected === 'confirm') onConfirm();
-      else onCancel();
-    }
-  });
+  useInput(
+    (input, key) => {
+      if (key.escape || input === 'n' || input === 'N') {
+        onCancel();
+        return;
+      }
+      if (
+        key.leftArrow ||
+        key.rightArrow ||
+        key.tab ||
+        input === 'h' ||
+        input === 'l'
+      ) {
+        setSelected(prev => (prev === 'confirm' ? 'cancel' : 'confirm'));
+        return;
+      }
+      if (key.return) {
+        if (selected === 'confirm') onConfirm();
+        else onCancel();
+      }
+    },
+    { isActive: active },
+  );
 
-  const accentColor = destructive ? theme.error : theme.accent;
+  const accentColor = destructive ? t.status.error : t.accent.primary;
+  const dividerWidth = width ? Math.max(20, width - 6) : 36;
 
   return (
     <Box
       flexDirection="column"
+      width={width}
       borderStyle="round"
       borderColor={accentColor}
-      borderBackgroundColor={theme.background}
-      backgroundColor={theme.background}
+      borderBackgroundColor={t.surface.canvas}
+      backgroundColor={t.surface.canvas}
       paddingX={2}
       paddingY={1}
     >
       <Text bold color={accentColor}>
-        {destructive ? '⚠ ' : '◈ '}
+        {destructive ? `${GLYPHS.warn} ` : `${GLYPHS.diamond} `}
         {title}
       </Text>
       <Box marginTop={1} marginBottom={1}>
-        <Text color={theme.text}>{message}</Text>
+        <Text color={t.ink.ink1} wrap="wrap">
+          {message}
+        </Text>
       </Box>
-      <Box gap={3}>
-        <Text
-          bold={selected === 'confirm'}
-          color={selected === 'confirm' ? accentColor : theme.muted}
-          inverse={selected === 'confirm'}
-        >
-          {` ${selected === 'confirm' ? '▸' : ' '}[${confirmLabel}] `}
-        </Text>
-        <Text
-          bold={selected === 'cancel'}
-          color={selected === 'cancel' ? theme.accent : theme.muted}
-          inverse={selected === 'cancel'}
-        >
-          {` ${selected === 'cancel' ? '▸' : ' '}[${cancelLabel}] `}
-        </Text>
+      <Box gap={2}>
+        <ActionButton
+          tokens={t}
+          label={confirmLabel}
+          shortcut={selected === 'confirm' ? GLYPHS.pointer : undefined}
+          active={selected === 'confirm'}
+          tone={destructive ? 'danger' : 'accent'}
+          zIndex={120}
+          onClick={onConfirm}
+        />
+        <ActionButton
+          tokens={t}
+          label={cancelLabel}
+          shortcut={selected === 'cancel' ? GLYPHS.pointer : undefined}
+          active={selected === 'cancel'}
+          zIndex={120}
+          onClick={onCancel}
+        />
       </Box>
       <Box marginTop={1}>
-        <Text color={theme.muted}>←/→ 또는 Tab 선택 │ Enter 실행 │ Esc 취소</Text>
+        <Divider tokens={t} width={dividerWidth} />
       </Box>
+      <Text color={t.ink.ink4} wrap="truncate-end">
+        ←/→·h/l·Tab 선택 {GLYPHS.dot} Enter 실행 {GLYPHS.dot} Esc 취소
+      </Text>
     </Box>
   );
 }

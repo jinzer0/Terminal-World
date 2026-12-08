@@ -17,6 +17,7 @@ import type { TerminalStream } from '../../ui/terminal-input.js';
 interface PointerTarget {
   ref: RefObject<DOMElement | null>;
   enabled: boolean;
+  zIndex: number;
   onClick?: () => void;
   onWheel?: (direction: -1 | 1) => void;
 }
@@ -103,9 +104,13 @@ export function TuiMouseRoot({ children, input, enabled = true }: TuiMouseRootPr
         event.button === 'wheel-up' ? -1 : event.button === 'wheel-down' ? 1 : undefined;
       if (kind === 'wheel' && direction === undefined) return;
 
-      // Deliver to the innermost (last-registered) matching target first
-      const list = Array.from(targets).reverse();
-      for (const target of list) {
+      // Hit-test all matching targets and deliver to the highest zIndex,
+      // then smallest bounding-box area (innermost child beats outer parent).
+      let bestTarget: PointerTarget | null = null;
+      let bestZ = -Infinity;
+      let bestArea = Infinity;
+
+      for (const target of targets) {
         if (!target.enabled || !(kind === 'click' ? target.onClick : target.onWheel)) continue;
         const bounds = getBoundingClientRect(target.ref.current);
         if (
@@ -117,9 +122,20 @@ export function TuiMouseRoot({ children, input, enabled = true }: TuiMouseRootPr
         ) {
           continue;
         }
-        if (kind === 'click') target.onClick?.();
-        else target.onWheel?.(direction!);
-        break;
+        const area = Math.max(1, (bounds.right - bounds.left) * (bounds.bottom - bounds.top));
+        if (
+          target.zIndex > bestZ ||
+          (target.zIndex === bestZ && area <= bestArea)
+        ) {
+          bestTarget = target;
+          bestZ = target.zIndex;
+          bestArea = area;
+        }
+      }
+
+      if (bestTarget) {
+        if (kind === 'click') bestTarget.onClick?.();
+        else bestTarget.onWheel?.(direction!);
       }
     };
 
@@ -156,15 +172,22 @@ export function TuiMouseRoot({ children, input, enabled = true }: TuiMouseRootPr
 export interface ClickableBoxProps {
   children: ReactNode;
   enabled?: boolean;
+  zIndex?: number;
   onClick?: () => void;
   onWheel?: (direction: -1 | 1) => void;
   width?: number | string;
   height?: number | string;
+  minWidth?: number;
+  minHeight?: number;
   flexGrow?: number;
   flexShrink?: number;
   flexDirection?: 'row' | 'column';
   paddingX?: number;
   paddingY?: number;
+  marginX?: number;
+  marginY?: number;
+  marginTop?: number;
+  marginBottom?: number;
   borderStyle?: 'round' | 'single' | 'bold' | 'double';
   borderColor?: string;
   borderBackgroundColor?: string;
@@ -182,15 +205,22 @@ export interface ClickableBoxProps {
 export function ClickableBox({
   children,
   enabled = true,
+  zIndex = 0,
   onClick,
   onWheel,
   width,
   height,
+  minWidth,
+  minHeight,
   flexGrow,
   flexShrink,
   flexDirection = 'column',
   paddingX,
   paddingY,
+  marginX,
+  marginY,
+  marginTop,
+  marginBottom,
   borderStyle,
   borderColor,
   borderBackgroundColor,
@@ -203,9 +233,10 @@ export function ClickableBox({
   const registry = useContext(TuiPointerContext);
   const ref = useRef<DOMElement | null>(null);
   const targetRef = useRef<PointerTarget | null>(null);
-  targetRef.current ??= { ref, enabled, onClick, onWheel };
+  targetRef.current ??= { ref, enabled, zIndex, onClick, onWheel };
   const target = targetRef.current;
   target.enabled = enabled;
+  target.zIndex = zIndex;
   target.onClick = onClick;
   target.onWheel = onWheel;
 
@@ -222,11 +253,17 @@ export function ClickableBox({
       ref={ref}
       width={width}
       height={height}
+      minWidth={minWidth}
+      minHeight={minHeight}
       flexGrow={flexGrow}
       flexShrink={flexShrink}
       flexDirection={flexDirection}
       paddingX={paddingX}
       paddingY={paddingY}
+      marginX={marginX}
+      marginY={marginY}
+      marginTop={marginTop}
+      marginBottom={marginBottom}
       borderStyle={borderStyle}
       borderColor={borderColor}
       borderBackgroundColor={borderBackgroundColor}
@@ -238,5 +275,41 @@ export function ClickableBox({
     >
       {children}
     </Box>
+  );
+}
+
+const NOOP = () => {};
+
+/**
+ * Full-screen pointer trap for modals/overlays so background ClickableBox targets
+ * cannot receive accidental clicks or wheel events while a modal is open.
+ */
+export function ModalBackdrop({
+  children,
+  width,
+  height,
+  backgroundColor,
+  onDismiss,
+}: {
+  children: ReactNode;
+  width: number;
+  height: number;
+  backgroundColor?: string;
+  onDismiss?: () => void;
+}) {
+  return (
+    <ClickableBox
+      zIndex={100}
+      onClick={onDismiss ?? NOOP}
+      onWheel={NOOP}
+      flexDirection="column"
+      alignItems="center"
+      justifyContent="center"
+      width={width}
+      height={height}
+      backgroundColor={backgroundColor}
+    >
+      {children}
+    </ClickableBox>
   );
 }
