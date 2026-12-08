@@ -3,7 +3,6 @@ import { Box, Text, useInput, usePaste, useStdout } from 'ink';
 import type { AccountLifecycleService } from '../../core/account-lifecycle-service.js';
 import { toServiceError } from '../../core/errors.js';
 import type { ContentReportRecord, ModerationService } from '../../core/moderation-service.js';
-import type { ServiceTheme } from '../../service/validation.js';
 import { inputActions } from '../../ui/Input.js';
 import { ConfirmDialog } from '../components/ConfirmDialog.js';
 import { SecretInput } from '../components/SecretInput.js';
@@ -19,6 +18,7 @@ import {
   ListRow,
   NoticeBanner,
   Panel,
+  PillButton,
   SectionHeader,
   StatusBadge,
   TabBar,
@@ -30,6 +30,7 @@ import {
   GLYPHS,
   resolveDesignTokens,
   type SemanticTokens,
+  type TuiThemeId,
 } from '../design/tokens.js';
 
 export interface IntegrationGrantView {
@@ -51,7 +52,7 @@ export interface AccountSecurityScreenProps {
   width?: number;
   height?: number;
   active?: boolean;
-  theme?: ThemePalette | ServiceTheme;
+  theme?: ThemePalette | TuiThemeId;
   tokens?: SemanticTokens;
   grants?: readonly IntegrationGrantView[];
   onListGrants?: () => IntegrationGrantView[];
@@ -73,7 +74,7 @@ const TABS: readonly TabBarItem[] = [
 
 const CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]/gu;
 
-function resolveTokens(theme?: ThemePalette | ServiceTheme, provided?: SemanticTokens): SemanticTokens {
+function resolveTokens(theme?: ThemePalette | TuiThemeId, provided?: SemanticTokens): SemanticTokens {
   if (provided) return provided;
   if (!theme) return resolveDesignTokens('dark');
   if (typeof theme === 'string') return resolveDesignTokens(theme);
@@ -84,7 +85,6 @@ function ApprovalCodeInput({
   value,
   onChange,
   focused,
-  compact = false,
   tokens,
   onFocus,
   onSubmit,
@@ -140,35 +140,18 @@ function ApprovalCodeInput({
     </Box>
   );
 
-  if (compact) {
-    return (
-      <ClickableBox
-        onClick={onFocus}
-        flexDirection="row"
-        width={22}
-        backgroundColor={focused && !tokens.noColor ? tokens.surface.active : tokens.surface.card}
-        paddingX={1}
-        overflow="hidden"
-      >
-        <Text color={focused ? tokens.accent.primary : tokens.ink.ink4} bold={focused}>
-          {focused ? `${GLYPHS.accentBar} ` : '  '}
-        </Text>
-        {renderContent()}
-      </ClickableBox>
-    );
-  }
-
   return (
     <ClickableBox
       onClick={onFocus}
-      width={24}
-      borderStyle="round"
-      borderColor={focused ? tokens.border.active : tokens.border.inactive}
-      borderBackgroundColor={tokens.surface.canvas}
-      backgroundColor={tokens.surface.canvas}
+      flexDirection="row"
+      width={22}
+      backgroundColor={focused && !tokens.noColor ? tokens.surface.active : tokens.surface.card}
       paddingX={1}
       overflow="hidden"
     >
+      <Text color={focused ? tokens.accent.primary : tokens.ink.ink4} bold={focused}>
+        {focused ? `${GLYPHS.accentBar} ` : '  '}
+      </Text>
       {renderContent()}
     </ClickableBox>
   );
@@ -494,14 +477,14 @@ export function AccountSecurityScreen({
   );
 
   const hasBanner = Boolean(errorMessage || statusMessage);
-  const grantListRows = Math.max(3, height - (isCompact ? 10 : 13) - (hasBanner ? 1 : 0));
+  const grantListRows = Math.max(3, height - (isCompact ? 11 : 16) - (hasBanner ? 1 : 0));
   const grantWindow = computeScrollWindow(grants.length, grantIndex, grantListRows);
   const visibleGrants = grants.slice(grantWindow.start, grantWindow.end);
 
   const selectedReport = reports[reportIndex] ?? null;
   const reportListRows = Math.max(
     3,
-    height - 7 - (selectedReport?.resolutionReason ? 1 : 0) - (hasBanner ? 1 : 0),
+    height - (isCompact ? 7 : 9) - (selectedReport?.resolutionReason ? 1 : 0) - (hasBanner ? 1 : 0),
   );
   const reportWindow = computeScrollWindow(reports.length, reportIndex, reportListRows);
   const visibleReports = reports.slice(reportWindow.start, reportWindow.end);
@@ -628,7 +611,7 @@ export function AccountSecurityScreen({
                   onChange={setCurrentPassword}
                   focused={active && activeField === 'currentPassword'}
                   width={fieldWidth}
-                  compact={isCompact}
+                  compact
                   tokens={t}
                   onFocus={() => setFocusIdx(fields.indexOf('currentPassword'))}
                   onSubmit={() => setFocusIdx(2)}
@@ -646,7 +629,7 @@ export function AccountSecurityScreen({
                   onChange={setNewPassword}
                   focused={active && activeField === 'newPassword'}
                   width={fieldWidth}
-                  compact={isCompact}
+                  compact
                   tokens={t}
                   onFocus={() => setFocusIdx(fields.indexOf('newPassword'))}
                   onSubmit={() => setFocusIdx(3)}
@@ -664,19 +647,19 @@ export function AccountSecurityScreen({
                   onChange={setNewPasswordConfirm}
                   focused={active && activeField === 'newPasswordConfirm'}
                   width={fieldWidth}
-                  compact={isCompact}
+                  compact
                   tokens={t}
                   onFocus={() => setFocusIdx(fields.indexOf('newPasswordConfirm'))}
                   onSubmit={submitPasswordChange}
                 />
               </Box>
-              <Box marginTop={isCompact ? 1 : 0}>
-                <ActionButton
+              <Box marginTop={isCompact ? 1 : 0} flexDirection="row">
+                <PillButton
                   tokens={t}
                   shortcut="Enter"
                   label="비밀번호 변경 실행"
-                  active={activeField === 'submit'}
-                  tone="accent"
+                  primary
+                  focused={activeField === 'submit'}
                   onClick={submitPasswordChange}
                 />
               </Box>
@@ -705,19 +688,19 @@ export function AccountSecurityScreen({
                   onChange={setRecoveryPassword}
                   focused={active && activeField === 'recoveryPassword'}
                   width={fieldWidth}
-                  compact={isCompact}
+                  compact
                   tokens={t}
                   onFocus={() => setFocusIdx(fields.indexOf('recoveryPassword'))}
                   onSubmit={submitRecoveryReissue}
                 />
               </Box>
-              <Box marginTop={isCompact ? 1 : 0}>
-                <ActionButton
+              <Box marginTop={isCompact ? 1 : 0} flexDirection="row">
+                <PillButton
                   tokens={t}
                   shortcut="Enter"
                   label="복구 코드 재발급"
-                  active={activeField === 'submit'}
-                  tone="accent"
+                  primary
+                  focused={activeField === 'submit'}
                   onClick={submitRecoveryReissue}
                 />
               </Box>
@@ -791,7 +774,7 @@ export function AccountSecurityScreen({
                     onChange={setApprovalPassword}
                     focused={active && activeField === 'approvalPassword'}
                     width={Math.max(24, Math.min(36, innerWidth - 26))}
-                    compact={isCompact}
+                    compact
                     tokens={t}
                     onFocus={() => setFocusIdx(fields.indexOf('approvalPassword'))}
                     onSubmit={submitApproveCode}
@@ -799,12 +782,12 @@ export function AccountSecurityScreen({
                 </Box>
               </Box>
               <Box flexDirection="row" gap={2}>
-                <ActionButton
+                <PillButton
                   tokens={t}
                   shortcut="Enter"
                   label="연동 코드 승인"
-                  active={activeField === 'approveSubmit'}
-                  tone="accent"
+                  primary
+                  focused={activeField === 'approveSubmit'}
                   onClick={submitApproveCode}
                 />
               </Box>
@@ -950,19 +933,19 @@ export function AccountSecurityScreen({
                   onChange={setWithdrawPassword}
                   focused={active && activeField === 'withdrawPassword'}
                   width={fieldWidth}
-                  compact={isCompact}
+                  compact
                   tokens={t}
                   onFocus={() => setFocusIdx(fields.indexOf('withdrawPassword'))}
                   onSubmit={triggerWithdrawConfirm}
                 />
               </Box>
-              <Box marginTop={isCompact ? 1 : 0}>
-                <ActionButton
+              <Box marginTop={isCompact ? 1 : 0} flexDirection="row">
+                <PillButton
                   tokens={t}
                   shortcut="Enter"
                   label="회원 탈퇴 진행..."
-                  active={activeField === 'withdrawSubmit'}
-                  tone="danger"
+                  primary
+                  focused={activeField === 'withdrawSubmit'}
                   onClick={triggerWithdrawConfirm}
                 />
               </Box>

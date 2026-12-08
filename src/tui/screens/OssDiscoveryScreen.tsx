@@ -10,7 +10,6 @@ import type {
   PopularReposResult,
 } from '../../core/discovery-service.js';
 import { ServiceError } from '../../core/errors.js';
-import type { ServiceTheme } from '../../service/validation.js';
 import {
   ActionButton,
   computeScrollWindow,
@@ -22,6 +21,7 @@ import {
   LoadingState,
   NoticeBanner,
   Panel,
+  PillTag,
   TabBar,
   type TabBarItem,
 } from '../design/primitives.js';
@@ -30,11 +30,13 @@ import {
   displayWidth,
   dropLastGrapheme,
   GLYPHS,
+  padByWidth,
   resolveDesignTokens,
   sanitizeDisplayText,
   splitGraphemes,
   truncateByWidth,
   type SemanticTokens,
+  type TuiThemeId,
 } from '../design/tokens.js';
 
 export type OssDiscoveryTab = 'issues' | 'popular';
@@ -42,7 +44,7 @@ export type OssDiscoveryTab = 'issues' | 'popular';
 export interface OssDiscoveryScreenProps {
   discoveryService: DiscoveryService;
   initialTab?: OssDiscoveryTab;
-  theme?: ServiceTheme;
+  theme?: TuiThemeId;
   width?: number;
   height?: number;
   active?: boolean;
@@ -142,13 +144,37 @@ function wrapTextToWidth(raw: string, maxWidth: number): string[] {
   return out.length > 0 ? out : [''];
 }
 
+type DetailTag = { text: string; tone: 'accent' | 'muted' | 'success' | 'warning' };
+
 type DetailLine =
   | { kind: 'heading'; text: string }
   | { kind: 'kv'; label: string; value: string; valueColor?: string }
+  | { kind: 'tags'; label: string; tags: readonly DetailTag[] }
   | { kind: 'notice'; message: string }
   | { kind: 'text'; text: string; color?: string }
   | { kind: 'spacer' }
   | { kind: 'card'; text: string; color?: string; bold?: boolean };
+
+function fitDetailPillTags(tags: readonly DetailTag[], maxBudget: number): DetailTag[] {
+  if (tags.length === 0) return [];
+  const out: DetailTag[] = [];
+  let used = 0;
+  for (let i = 0; i < tags.length; i++) {
+    const tag = tags[i]!;
+    const remaining = tags.length - (i + 1);
+    const extraReserve = remaining > 0 ? displayWidth(`+${remaining}`) + 3 : 0;
+    const clipped = truncateByWidth(tag.text, Math.max(4, maxBudget - 2));
+    const chipWidth = displayWidth(clipped) + 2;
+    const gapWidth = out.length > 0 ? 1 : 0;
+    if (out.length > 0 && used + gapWidth + chipWidth + extraReserve > maxBudget) {
+      out.push({ text: `+${tags.length - i}`, tone: 'muted' });
+      break;
+    }
+    out.push({ text: clipped, tone: tag.tone });
+    used += gapWidth + chipWidth;
+  }
+  return out;
+}
 
 function buildDetailLines(
   detail: ExplainIssueResult,
@@ -179,10 +205,25 @@ function buildDetailLines(
     label: '저장소',
     value: `${issue.repo.sizeTierLabel} · ${issue.repo.newbornLabel} · 7일 추세 ${issue.repo.trend7dLabel}`,
   });
+  const detailTags: DetailTag[] = [];
+  if (issue.repo.language) {
+    detailTags.push({ text: issue.repo.language, tone: 'accent' });
+  }
+  for (const label of issue.labels) {
+    const lower = label.toLowerCase();
+    const tone: DetailTag['tone'] =
+      lower.includes('good first') || lower.includes('help wanted') ? 'success' : 'muted';
+    detailTags.push({ text: label, tone });
+  }
+  lines.push({
+    kind: 'tags',
+    label: '언어/라벨',
+    tags: detailTags,
+  });
   lines.push({
     kind: 'kv',
-    label: '라벨/PR',
-    value: `${issue.labels.join(', ') || '없음'} · 담당 ${issue.assignees.join(', ') || '없음'} · PR ${issue.linkedPrs.join(', ') || '없음'}`,
+    label: '담당/PR',
+    value: `담당 ${issue.assignees.join(', ') || '없음'} · PR ${issue.linkedPrs.join(', ') || '없음'}`,
   });
 
   if (detail.statusNotice) {
@@ -366,7 +407,7 @@ export function OssDiscoveryScreen({
   const showErrorBanner = Boolean(errorMessage && hasCurrentContent);
 
   const headerRows = width >= 108 ? 1 : 2;
-  const editingRows = editingField ? 3 : 0;
+  const editingRows = editingField ? 1 : 0;
   const staleRows = showStaleBanner ? 1 : 0;
   const loadingBannerRows = showLoadingBanner ? 1 : 0;
   const errorBannerRows = showErrorBanner ? 1 : 0;
@@ -617,22 +658,28 @@ export function OssDiscoveryScreen({
 
         {editingField ? (
           <Box
-            borderStyle="round"
-            borderColor={tokens.border.active}
-            borderBackgroundColor={tokens.surface.canvas}
-            backgroundColor={tokens.surface.canvas}
+            flexDirection="row"
+            justifyContent="space-between"
+            backgroundColor={tokens.noColor ? undefined : tokens.surface.active}
             paddingX={1}
             overflow="hidden"
           >
-            <Text color={tokens.accent.primary} wrap="truncate-end">
-              {GLYPHS.pointer}{' '}
-              {editingField === 'language'
-                ? '언어 입력'
-                : editingField === 'topic'
-                  ? '태그/토픽 입력'
-                  : '검색어 입력'}
-              : {draftInput}█ (Enter 적용 · Esc 취소)
+            <Text color={tokens.ink.ink1} wrap="truncate-end">
+              <Text color={tokens.accent.primary} bold>
+                {GLYPHS.accentBar}{' '}
+                {editingField === 'language'
+                  ? '언어'
+                  : editingField === 'topic'
+                    ? '태그/토픽'
+                    : '검색어'}
+                :{' '}
+              </Text>
+              {draftInput}
+              <Text color={tokens.accent.primary}>█</Text>
             </Text>
+            <Box flexShrink={0}>
+              <Text color={tokens.ink.ink3}> Enter 적용 · Esc 취소</Text>
+            </Box>
           </Box>
         ) : null}
 
@@ -931,6 +978,28 @@ function IssueDetailPane({
               maxWidth={innerWidth}
               valueColor={line.valueColor}
             />
+          );
+        }
+        if (line.kind === 'tags') {
+          const fitted = fitDetailPillTags(line.tags, Math.max(12, innerWidth - 11));
+          return (
+            <Box key={key} flexDirection="row" gap={1} overflow="hidden">
+              <Box flexShrink={0}>
+                <Text color={tokens.ink.ink3}>{padByWidth(line.label, 9)} </Text>
+              </Box>
+              {fitted.length === 0 ? (
+                <PillTag tokens={tokens} tone="muted" label="없음" />
+              ) : (
+                fitted.map((tag, tagIdx) => (
+                  <PillTag
+                    key={`${tag.text}-${tagIdx}`}
+                    tokens={tokens}
+                    tone={tag.tone}
+                    label={tag.text}
+                  />
+                ))
+              )}
+            </Box>
           );
         }
         if (line.kind === 'notice') {
