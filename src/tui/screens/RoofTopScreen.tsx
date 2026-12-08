@@ -5,13 +5,11 @@ import { KST_OFFSET_MS } from '../../core/clock.js';
 import { generateId } from '../../core/crypto.js';
 import { toServiceError } from '../../core/errors.js';
 import type { RealtimeHub } from '../../core/realtime-hub.js';
-import type { ServiceTheme } from '../../service/validation.js';
 import { ClickableBox } from '../design/pointer.js';
 import {
   ActionButton,
   computeScrollWindow,
   EmptyState,
-  ListRow,
   NoticeBanner,
   Panel,
 } from '../design/primitives.js';
@@ -24,6 +22,8 @@ import {
   sliceByWidth,
   splitGraphemes,
   truncateByWidth,
+  type SemanticTokens,
+  type TuiThemeId,
 } from '../design/tokens.js';
 
 export interface RoofTopActor {
@@ -36,7 +36,7 @@ export interface RoofTopScreenProps {
   chatService: ChatService;
   hub?: RealtimeHub;
   actor: RoofTopActor;
-  theme?: ServiceTheme;
+  theme?: TuiThemeId;
   width?: number;
   height?: number;
   active?: boolean;
@@ -108,6 +108,28 @@ function formatKstHm(iso: string): string {
   const hh = String(kst.getUTCHours()).padStart(2, '0');
   const mm = String(kst.getUTCMinutes()).padStart(2, '0');
   return `${hh}:${mm}`;
+}
+
+function resolveAuthorDotColor(
+  tokens: SemanticTokens,
+  authorKey: string,
+  isSelf: boolean,
+): string | undefined {
+  if (tokens.noColor) return undefined;
+  if (isSelf) return tokens.accent.primary;
+  const palette = [
+    tokens.accent.secondary,
+    tokens.status.success,
+    tokens.status.info,
+    tokens.status.warning,
+    tokens.accent.primary,
+  ].filter((color): color is string => Boolean(color));
+  if (palette.length === 0) return tokens.ink.ink3;
+  let hash = 0;
+  for (let i = 0; i < authorKey.length; i++) {
+    hash = (hash * 31 + authorKey.charCodeAt(i)) >>> 0;
+  }
+  return palette[hash % palette.length];
 }
 
 export function RoofTopScreen({
@@ -327,7 +349,8 @@ export function RoofTopScreen({
   );
 
   const selectedMsg = messages[selectedIndex] ?? null;
-  const rowLeftBudget = Math.max(10, width - 13);
+  const rowWidth = Math.max(20, width - 2);
+  const rowLeftBudget = Math.max(10, rowWidth - 13);
   const selectedRowText = selectedMsg
     ? `@${selectedMsg.authorNickname}: ${selectedMsg.body}`
     : '';
@@ -339,7 +362,7 @@ export function RoofTopScreen({
     ? wrapLinesByWidth(selectedRowText, Math.max(16, width - 4)).slice(0, 2)
     : [];
   const previewRows = showLongPreview ? Math.max(1, previewStripLines.length) : 0;
-  const bottomBarRows = confirmDeleteId ? 1 : composing ? 4 : 1;
+  const bottomBarRows = 1;
   const hasNotice = Boolean(notice);
   const listHeight = Math.max(3, height - 1 - bottomBarRows - previewRows - (hasNotice ? 1 : 0));
 
@@ -350,7 +373,9 @@ export function RoofTopScreen({
       ? `${actorLabel} · ${scrollWindow.positionLabel}`
       : `${actorLabel} · 0건`;
 
-  const draftBudget = Math.max(6, width - 9);
+  const composerHint = rowWidth >= 46 ? 'Enter 전송 · Esc 취소' : 'Enter·Esc';
+  const composerHintWidth = displayWidth(composerHint);
+  const draftBudget = Math.max(6, rowWidth - 2 - 2 - 1 - composerHintWidth - 2);
   const clippedDraft = tailByWidth(draft, draftBudget);
 
   return (
@@ -358,7 +383,7 @@ export function RoofTopScreen({
       <Panel
         tokens={tokens}
         title="RoofTop · 실시간 채팅"
-        subtitle="최근 100건 · 14일 보관"
+        subtitle={width >= 88 ? '최근 100건 · 14일 보관' : undefined}
         rightMeta={rightMeta}
         focused={!composing}
         flexGrow={1}
@@ -386,16 +411,63 @@ export function RoofTopScreen({
           ) : (
             messages.slice(scrollWindow.start, scrollWindow.end).map((msg, idx) => {
               const actualIndex = scrollWindow.start + idx;
+              const selected = actualIndex === selectedIndex;
+              const isSelf = Boolean(actor.memberId && msg.authorMemberId === actor.memberId);
+              const dotColor = resolveAuthorDotColor(
+                tokens,
+                msg.authorMemberId || msg.authorNickname,
+                isSelf,
+              );
+              const authorHandle = truncateByWidth(`@${msg.authorNickname}`, 20);
+              const timestamp = formatKstHm(msg.sentAt);
+              const bodySource = sanitizeDisplayText(msg.body).replace(/\s+/g, ' ');
+              const prefixWidth = 2 + 2 + displayWidth(authorHandle) + 1;
+              const timestampWidth = displayWidth(timestamp) + 1;
+              const bodyBudget = Math.max(4, rowWidth - prefixWidth - timestampWidth);
+              const clippedBody = truncateByWidth(bodySource, bodyBudget);
+
               return (
-                <ListRow
+                <ClickableBox
                   key={msg.id}
-                  tokens={tokens}
-                  selected={actualIndex === selectedIndex}
-                  primary={`@${msg.authorNickname}: ${msg.body.replace(/\s+/g, ' ')}`}
-                  right={formatKstHm(msg.sentAt)}
-                  width={width - 4}
+                  flexDirection="row"
+                  justifyContent="space-between"
+                  width={rowWidth}
+                  backgroundColor={selected && !tokens.noColor ? tokens.surface.active : undefined}
+                  overflow="hidden"
                   onClick={() => setSelectedIndex(actualIndex)}
-                />
+                >
+                  <Box flexDirection="row" overflow="hidden">
+                    <Text
+                      bold={selected}
+                      inverse={selected && tokens.noColor}
+                      color={selected ? tokens.accent.primary : tokens.ink.ink4}
+                    >
+                      {selected ? `${GLYPHS.accentBar} ` : '  '}
+                    </Text>
+                    <Text color={dotColor}>{GLYPHS.online} </Text>
+                    <Text
+                      bold
+                      inverse={selected && tokens.noColor}
+                      color={selected ? tokens.accent.primary : tokens.ink.ink1}
+                    >
+                      {authorHandle}
+                    </Text>
+                    <Text
+                      inverse={selected && tokens.noColor}
+                      color={selected ? tokens.ink.ink1 : tokens.ink.ink2}
+                      wrap="truncate-end"
+                    >
+                      {' '}
+                      {clippedBody}
+                    </Text>
+                  </Box>
+                  <Box flexShrink={0}>
+                    <Text color={selected ? tokens.ink.ink3 : tokens.ink.ink4}>
+                      {' '}
+                      {timestamp}
+                    </Text>
+                  </Box>
+                </ClickableBox>
               );
             })
           )}
@@ -426,25 +498,26 @@ export function RoofTopScreen({
           />
         ) : composing ? (
           <Box
-            flexDirection="column"
-            borderStyle="round"
-            borderColor={tokens.border.active}
-            borderBackgroundColor={tokens.surface.canvas}
+            flexDirection="row"
+            justifyContent="space-between"
+            width={rowWidth}
             paddingX={1}
-            backgroundColor={tokens.surface.canvas}
+            backgroundColor={tokens.noColor ? undefined : tokens.surface.active}
             overflow="hidden"
           >
             <Box flexDirection="row" overflow="hidden">
               <Text color={tokens.accent.primary} bold>
-                {GLYPHS.pointer}{' '}
+                {GLYPHS.accentBar}{' '}
               </Text>
               <Text color={tokens.ink.ink1} wrap="truncate-end">
-                {clippedDraft}█
+                {clippedDraft}
+                <Text color={tokens.accent.primary}>█</Text>
               </Text>
             </Box>
-            <Box justifyContent="flex-end" overflow="hidden">
-              <Text color={tokens.ink.ink4} wrap="truncate-end">
-                (Enter 전송 · Esc 취소)
+            <Box flexShrink={0}>
+              <Text color={tokens.ink.ink4}>
+                {'  '}
+                {composerHint}
               </Text>
             </Box>
           </Box>

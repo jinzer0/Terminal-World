@@ -8,7 +8,6 @@ import type {
 } from '../../core/presence-service.js';
 import { DEFAULT_SPACE_ID } from '../../core/presence-service.js';
 import type { RealtimeHub } from '../../core/realtime-hub.js';
-import type { ServiceTheme } from '../../service/validation.js';
 import {
   ActionButton,
   computeScrollWindow,
@@ -17,10 +16,18 @@ import {
   ListRow,
   NoticeBanner,
   Panel,
+  PillButton,
+  PillTag,
   StatusBadge,
 } from '../design/primitives.js';
 import { ClickableBox } from '../design/pointer.js';
-import { displayWidth, GLYPHS, LAYOUT, resolveDesignTokens } from '../design/tokens.js';
+import {
+  displayWidth,
+  GLYPHS,
+  LAYOUT,
+  resolveDesignTokens,
+  type TuiThemeId,
+} from '../design/tokens.js';
 
 export interface LivingRoomActor {
   memberId: string | null;
@@ -33,7 +40,7 @@ export interface LivingRoomScreenProps {
   presenceService: PresenceService;
   hub?: RealtimeHub;
   actor: LivingRoomActor;
-  theme?: ServiceTheme;
+  theme?: TuiThemeId;
   width?: number;
   height?: number;
   active?: boolean;
@@ -156,12 +163,11 @@ export function LivingRoomScreen({
     onBack?.();
   }, [actor.sessionId, onBack, onReturnToLobby, presenceService]);
 
-  const innerWidth = Math.max(24, width - 2);
   const contentWidth = Math.min(LAYOUT.maxReadingWidth, Math.max(24, width - 4));
   const introRows =
-    countWrappedRows(INTRO_LINE_1, innerWidth) + countWrappedRows(INTRO_LINE_2, innerWidth);
+    countWrappedRows(INTRO_LINE_1, contentWidth) + countWrappedRows(INTRO_LINE_2, contentWidth);
   const noticeRows = notice ? 1 : 0;
-  // Panel title (1) + introRows + marginTop (1) + myPresence (1) + summary (1) + Divider (1) + ActionBar (1) + NoticeBanner (0|1)
+  // Panel title (1) + introRows + marginTop (1) + myPresence (1) + PillTag strip (1) + Divider (1) + ActionBar (1) + NoticeBanner (0|1)
   const listHeight = Math.max(3, height - 6 - introRows - noticeRows);
 
   useInput(
@@ -216,7 +222,7 @@ export function LivingRoomScreen({
         focused
         flexGrow={1}
       >
-        <Box flexDirection="column">
+        <Box flexDirection="column" width={contentWidth} overflow="hidden">
           <Text color={tokens.fg.primary} wrap="wrap">
             {INTRO_LINE_1}
           </Text>
@@ -225,9 +231,9 @@ export function LivingRoomScreen({
           </Text>
         </Box>
 
-        <Box flexDirection="column" marginTop={1}>
+        <Box flexDirection="column" width={contentWidth} marginTop={1} overflow="hidden">
           {myPresence ? (
-            <Box gap={2}>
+            <Box gap={2} overflow="hidden">
               <Text color={tokens.fg.secondary}>내 통합 상태:</Text>
               <StatusBadge
                 tokens={tokens}
@@ -237,24 +243,27 @@ export function LivingRoomScreen({
               />
             </Box>
           ) : (
-            <Text color={tokens.fg.muted}>게스트로 둘러보는 중이에요.</Text>
+            <Text color={tokens.fg.muted} wrap="truncate-end">
+              게스트로 둘러보는 중이에요.
+            </Text>
           )}
-          <Text color={tokens.fg.secondary} wrap="truncate-end">
-            전체 현황:{' '}
-            <Text color={tokens.status.success}>
-              {GLYPHS.online} 온라인 {overview.onlineCount}명
-            </Text>
-            {' '}
-            {GLYPHS.dot}{' '}
-            <Text color={tokens.status.warning}>
-              {GLYPHS.away} 자리 비움 {overview.awayCount}명
-            </Text>
-            {' '}
-            {GLYPHS.dot}{' '}
-            <Text color={tokens.ink.ink3}>
-              {GLYPHS.diamond} 게스트 {overview.guestCount}명
-            </Text>
-          </Text>
+          <Box flexDirection="row" gap={1} overflow="hidden">
+            <PillTag
+              tokens={tokens}
+              tone="success"
+              label={`${GLYPHS.online} 온라인 ${overview.onlineCount}`}
+            />
+            <PillTag
+              tokens={tokens}
+              tone="warning"
+              label={`${GLYPHS.away} 자리비움 ${overview.awayCount}`}
+            />
+            <PillTag
+              tokens={tokens}
+              tone="muted"
+              label={`${GLYPHS.diamond} 게스트 ${overview.guestCount}`}
+            />
+          </Box>
         </Box>
 
         <Divider tokens={tokens} label="접속 회원" width={contentWidth} />
@@ -292,11 +301,10 @@ export function LivingRoomScreen({
         </ClickableBox>
 
         <Box flexDirection="row" gap={1} overflow="hidden">
-          <ActionButton
+          <PillButton
             tokens={tokens}
-            shortcut="Enter/l"
-            label="Lobby로 이동 (자리 비움 해제)"
-            active
+            primary
+            label="Enter 로비로 복귀"
             onClick={leaveLivingRoom}
           />
           <ActionButton
