@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Box, Text, useInput, usePaste } from 'ink';
 import type { MemberRecord } from '../../core/auth-service.js';
 import { ServiceError } from '../../core/errors.js';
@@ -124,7 +124,13 @@ export function LobbyScreen({
 }: LobbyScreenProps) {
   const tokens = useMemo(() => resolveDesignTokens(theme), [theme]);
   const [mode, setMode] = useState<LobbyMode>('list');
-  const [notices, setNotices] = useState<NoticeRecord[]>([]);
+  const [notices, setNotices] = useState<NoticeRecord[]>(() => {
+    try {
+      return noticeService.listNotices({ includeEnded: false, limit: 50 }).items;
+    } catch {
+      return [];
+    }
+  });
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [selectedNotice, setSelectedNotice] = useState<NoticeRecord | null>(null);
   const [detailScrollOffset, setDetailScrollOffset] = useState(0);
@@ -147,7 +153,12 @@ export function LobbyScreen({
     }
   }, [noticeService, includeEnded]);
 
+  const mountedRef = useRef(false);
   useEffect(() => {
+    if (!mountedRef.current) {
+      mountedRef.current = true;
+      return;
+    }
     refreshNotices();
   }, [refreshNotices]);
 

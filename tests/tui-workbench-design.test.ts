@@ -14,12 +14,16 @@ import { NoticeService } from '../src/core/notice-service.js';
 import { ProfileService } from '../src/core/profile-service.js';
 import { WorldDatabase } from '../src/store/sqlite/database.js';
 import {
+  displayWidth,
+  dropLastGrapheme,
   isNoColorEnv,
   resolveBreakpoint,
   resolveDesignTokens,
   sanitizeDisplayText,
+  sliceByWidth,
   truncateByWidth,
 } from '../src/tui/design/tokens.js';
+import { computeScrollWindow } from '../src/tui/design/primitives.js';
 import { computeStageDimensions } from '../src/tui/design/WorkbenchShell.js';
 import { WorldApp } from '../src/tui/WorldApp.js';
 import { createTerminalInput } from '../src/ui/terminal-input.js';
@@ -67,7 +71,20 @@ function createFakeTerminal(columns = 140, rows = 32) {
 test('design tokens respect NO_COLOR, sanitize escapes, and truncate graphemes by cell width', () => {
   assert.equal(isNoColorEnv({ NO_COLOR: '1' }), true);
   assert.equal(isNoColorEnv({ NO_COLOR: '' }), false);
+  assert.equal(isNoColorEnv({ TERM: 'dumb' }), true);
   assert.equal(isNoColorEnv({}), false);
+
+  assert.equal(displayWidth('한글A🚀'), 7);
+  assert.equal(dropLastGrapheme('안녕🚀'), '안녕');
+  assert.equal(dropLastGrapheme('a'), '');
+  assert.equal(sliceByWidth('한글ABC', 2, 4), '글AB');
+
+  const win = computeScrollWindow(20, 10, 5);
+  assert.equal(win.start, 8);
+  assert.equal(win.end, 13);
+  assert.equal(win.hasAbove, true);
+  assert.equal(win.hasBelow, true);
+  assert.match(win.positionLabel, /11\/20/);
 
   const mono = resolveDesignTokens('dark', { noColor: true });
   assert.equal(mono.noColor, true);
@@ -299,6 +316,101 @@ test('Command Palette persists theme to SQLite DB and RoofTop report flow create
     term.stdin.destroy();
     term.stdout.destroy();
     term.stderr.destroy();
+    worldDb.close();
+  }
+});
+
+test('WorldApp renders cleanly without overflow at 80x24, 120x40, and 160x50 and guards logout with ConfirmDialog', async () => {
+  const clock = new FakeClock('2026-12-08T10:00:00.000Z');
+  const worldDb = new WorldDatabase({ dbPath: ':memory:' });
+  const auth = new AuthService(worldDb, clock);
+  const profiles = new ProfileService(worldDb, clock);
+  const guestbook = new GuestbookService(worldDb, clock);
+  const notices = new NoticeService(worldDb, clock);
+  const { member } = auth.signup({
+    loginId: 'layout_user',
+    nickname: '레이아웃',
+    password: 'Password!23',
+  });
+  auth.setMemberRole(member.id, 'admin');
+  notices.createNotice(member.id, {
+    title: '반응형 레이아웃 검증 공지',
+    body: '80x24, 120x40, 160x50 크기에서 잘림 없이 렌더링됩니다.',
+  });
+
+  try {
+    for (const [cols, rows] of [
+      [80, 24],
+      [120, 40],
+      [160, 50],
+    ] as const) {
+      const term = createFakeTerminal(cols, rows);
+      const input = createTerminalInput(term.stdin, {
+        mouse: false,
+        onEnd: () => {},
+        onError: () => {},
+      });
+      const instance = render(
+        createElement(WorldApp, {
+          authService: auth,
+          profileService: profiles,
+          guestbookService: guestbook,
+          noticeService: notices,
+          initialViewer: {
+            isGuest: false,
+            memberId: member.id,
+            nickname: member.nickname,
+            role: 'admin',
+          },
+        }),
+        {
+          stdin: input.stdin as unknown as NodeJS.ReadStream,
+          stdout: term.stdout as unknown as NodeJS.WriteStream,
+          stderr: term.stderr as unknown as NodeJS.WriteStream,
+          interactive: true,
+          exitOnCtrlC: false,
+          patchConsole: false,
+        },
+      );
+
+      try {
+        await instance.waitUntilRenderFlush();
+        await delay(40);
+        const lines = term.output().replace(/\r/g, '').split('\n');
+        while (lines.length > 0 && lines[lines.length - 1] === '') lines.pop();
+        assert.ok(lines.length <= rows, `${cols}x${rows}: expected <= ${rows} lines, got ${lines.length}`);
+        for (const line of lines) {
+          assert.ok(
+            stringWidth(line) <= cols,
+            `${cols}x${rows}: line exceeded width ${cols}: ${line}`,
+          );
+        }
+
+        if (cols === 80) {
+          // Pressing 'L' opens Logout ConfirmDialog instead of logging out immediately
+          term.clear();
+          term.stdin.write('L');
+          await delay(50);
+          await instance.waitUntilRenderFlush();
+          assert.match(term.output(), /로그아웃 확인/);
+
+          // Esc cancels logout and returns to WorldHome
+          term.clear();
+          term.stdin.write('\x1b');
+          await delay(140);
+          await instance.waitUntilRenderFlush();
+          assert.match(term.output(), /목록 탐색/);
+        }
+      } finally {
+        instance.unmount();
+        await instance.waitUntilExit();
+        input.dispose();
+        term.stdin.destroy();
+        term.stdout.destroy();
+        term.stderr.destroy();
+      }
+    }
+  } finally {
     worldDb.close();
   }
 });
