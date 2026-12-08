@@ -1,19 +1,30 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Box, Text, useInput } from 'ink';
+import { Box, Text, useInput, usePaste } from 'ink';
 import type { ChatMessageRecord, ChatService } from '../../core/chat-service.js';
 import { KST_OFFSET_MS } from '../../core/clock.js';
 import { generateId } from '../../core/crypto.js';
 import { toServiceError } from '../../core/errors.js';
 import type { RealtimeHub } from '../../core/realtime-hub.js';
 import type { ServiceTheme } from '../../service/validation.js';
+import { ClickableBox } from '../design/pointer.js';
 import {
   ActionButton,
+  computeScrollWindow,
   EmptyState,
   ListRow,
   NoticeBanner,
   Panel,
 } from '../design/primitives.js';
-import { GLYPHS, resolveDesignTokens } from '../design/tokens.js';
+import {
+  displayWidth,
+  dropLastGrapheme,
+  GLYPHS,
+  resolveDesignTokens,
+  sanitizeDisplayText,
+  sliceByWidth,
+  splitGraphemes,
+  truncateByWidth,
+} from '../design/tokens.js';
 
 export interface RoofTopActor {
   memberId: string | null;
@@ -31,6 +42,65 @@ export interface RoofTopScreenProps {
   active?: boolean;
   onBack?: () => void;
   onReportMessage?: (messageId: string, authorNickname: string) => void;
+}
+
+type RoofTopNotice = {
+  tone: 'success' | 'warning' | 'error' | 'info';
+  message: string;
+} | null;
+
+const CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]/gu;
+
+function sanitizeChatInput(raw: string): string {
+  return raw.replace(/\r\n?/g, ' ').replace(CONTROL_CHARS, '').normalize('NFC');
+}
+
+function wrapLinesByWidth(raw: string, maxWidth: number): string[] {
+  const safe = sanitizeDisplayText(raw);
+  const budget = Math.max(4, maxWidth);
+  const out: string[] = [];
+  for (const paragraph of safe.replace(/\r\n?/g, '\n').split('\n')) {
+    if (!paragraph) {
+      out.push('');
+      continue;
+    }
+    let line = '';
+    let used = 0;
+    for (const seg of splitGraphemes(paragraph)) {
+      const w = displayWidth(seg);
+      if (used + w > budget && line) {
+        out.push(line);
+        line = seg;
+        used = w;
+      } else {
+        line += seg;
+        used += w;
+      }
+    }
+    out.push(line);
+  }
+  return out;
+}
+
+function tailByWidth(raw: string, maxWidth: number): string {
+  const safe = sanitizeDisplayText(raw);
+  if (maxWidth <= 0) return '';
+  if (displayWidth(safe) <= maxWidth) return safe;
+  if (maxWidth === 1) return '…';
+  const budget = maxWidth - 1;
+  const segments = splitGraphemes(safe);
+  let used = 0;
+  let keptCount = 0;
+  for (let i = segments.length - 1; i >= 0; i--) {
+    const w = displayWidth(segments[i]!);
+    if (used + w > budget) break;
+    used += w;
+    keptCount++;
+  }
+  const droppedWidth = segments
+    .slice(0, segments.length - keptCount)
+    .reduce((sum, seg) => sum + displayWidth(seg), 0);
+  return `…${sliceByWidth(safe, droppedWidth, budget)}`;
 }
 
 function formatKstHm(iso: string): string {
@@ -52,17 +122,17 @@ export function RoofTopScreen({
   onReportMessage,
 }: RoofTopScreenProps) {
   const tokens = useMemo(() => resolveDesignTokens(theme), [theme]);
-  const [messages, setMessages] = useState<ChatMessageRecord[]>(() =>
-    chatService.listRecentMessages(),
-  );
+  const initialMessages = useMemo(() => chatService.listRecentMessages(), [chatService]);
+  const [messages, setMessages] = useState<ChatMessageRecord[]>(initialMessages);
   const [selectedIndex, setSelectedIndex] = useState<number>(() =>
-    Math.max(0, chatService.listRecentMessages().length - 1),
+    Math.max(0, initialMessages.length - 1),
   );
   const [composing, setComposing] = useState(false);
   const [draft, setDraft] = useState('');
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string>('');
+  const [notice, setNotice] = useState<RoofTopNotice>(null);
   const pendingKeyRef = useRef<string | null>(null);
+  const loadedServiceRef = useRef(chatService);
 
   const isGuest = actor.role === 'guest' || !actor.memberId;
   const isAdmin = actor.role === 'admin' && Boolean(actor.memberId);
@@ -70,19 +140,22 @@ export function RoofTopScreen({
   const reloadMessages = useCallback(() => {
     const next = chatService.listRecentMessages();
     setMessages(next);
-    setSelectedIndex((prev) => Math.max(0, Math.min(prev, Math.max(0, next.length - 1))));
+    setSelectedIndex(prev => Math.max(0, Math.min(prev, Math.max(0, next.length - 1))));
   }, [chatService]);
 
   useEffect(() => {
-    reloadMessages();
-  }, [reloadMessages]);
+    if (loadedServiceRef.current !== chatService) {
+      loadedServiceRef.current = chatService;
+      reloadMessages();
+    }
+  }, [chatService, reloadMessages]);
 
   useEffect(() => {
     if (!hub) return;
-    const unsubMsg = hub.subscribe('chat.message', (event) => {
+    const unsubMsg = hub.subscribe('chat.message', event => {
       const p = event.payload;
-      setMessages((prev) => {
-        if (prev.some((m) => m.id === p.id)) return prev;
+      setMessages(prev => {
+        if (prev.some(m => m.id === p.id)) return prev;
         const next: ChatMessageRecord[] = [
           ...prev,
           {
@@ -101,11 +174,11 @@ export function RoofTopScreen({
       });
     });
 
-    const unsubDel = hub.subscribe('chat.deleted', (event) => {
+    const unsubDel = hub.subscribe('chat.deleted', event => {
       const deletedId = event.payload.id;
-      setMessages((prev) => {
-        const next = prev.filter((m) => m.id !== deletedId);
-        setSelectedIndex((idx) => Math.max(0, Math.min(idx, Math.max(0, next.length - 1))));
+      setMessages(prev => {
+        const next = prev.filter(m => m.id !== deletedId);
+        setSelectedIndex(idx => Math.max(0, Math.min(idx, Math.max(0, next.length - 1))));
         return next;
       });
     });
@@ -118,7 +191,7 @@ export function RoofTopScreen({
 
   const submitMessage = useCallback(() => {
     if (isGuest || !actor.memberId) {
-      setNotice('게스트는 RoofTop 채팅을 보낼 수 없어요.');
+      setNotice({ tone: 'warning', message: '게스트는 RoofTop 채팅을 보낼 수 없어요.' });
       return;
     }
     const idempotencyKey = pendingKeyRef.current ?? generateId();
@@ -132,13 +205,29 @@ export function RoofTopScreen({
       pendingKeyRef.current = null;
       setDraft('');
       setComposing(false);
-      setNotice(sent.deduplicated ? '중복 전송이 방지되었어요.' : '');
+      setNotice(
+        sent.deduplicated
+          ? { tone: 'info', message: '중복 전송이 방지되었어요.' }
+          : null,
+      );
       reloadMessages();
     } catch (error) {
       const err = toServiceError(error);
-      setNotice(`${err.message} (재전송 시 동일 키로 중복 방지)`);
+      setNotice({ tone: 'error', message: `${err.message} (재전송 시 동일 키로 중복 방지)` });
     }
   }, [actor.memberId, chatService, draft, isGuest, reloadMessages]);
+
+  usePaste(
+    pasted => {
+      if (!composing || confirmDeleteId) return;
+      const clean = sanitizeChatInput(pasted);
+      if (clean) {
+        setDraft(prev => prev + clean);
+        setNotice(null);
+      }
+    },
+    { isActive: active && composing && !confirmDeleteId },
+  );
 
   useInput(
     (input, key) => {
@@ -147,9 +236,9 @@ export function RoofTopScreen({
           if (actor.memberId && isAdmin) {
             try {
               chatService.deleteMessage(actor.memberId, confirmDeleteId, '관리자 화면 삭제');
-              setNotice('메시지를 삭제했어요.');
+              setNotice({ tone: 'success', message: '메시지를 삭제했어요.' });
             } catch (error) {
-              setNotice(toServiceError(error).message);
+              setNotice({ tone: 'error', message: toServiceError(error).message });
             }
           }
           setConfirmDeleteId(null);
@@ -157,7 +246,7 @@ export function RoofTopScreen({
         }
         if (key.escape || input === 'n' || input === 'N') {
           setConfirmDeleteId(null);
-          setNotice('삭제를 취소했어요.');
+          setNotice({ tone: 'info', message: '삭제를 취소했어요.' });
         }
         return;
       }
@@ -167,7 +256,7 @@ export function RoofTopScreen({
           pendingKeyRef.current = null;
           setComposing(false);
           setDraft('');
-          setNotice('');
+          setNotice(null);
           return;
         }
         if (key.return) {
@@ -175,16 +264,15 @@ export function RoofTopScreen({
           return;
         }
         if (key.backspace || key.delete) {
-          setDraft((prev) => {
-            const parts = Array.from(prev);
-            parts.pop();
-            return parts.join('');
-          });
+          setDraft(prev => dropLastGrapheme(prev));
           return;
         }
         if (input && !key.ctrl && !key.meta && !key.tab) {
-          setDraft((prev) => prev + input);
-          setNotice('');
+          const clean = sanitizeChatInput(input);
+          if (clean) {
+            setDraft(prev => prev + clean);
+            setNotice(null);
+          }
         }
         return;
       }
@@ -194,28 +282,31 @@ export function RoofTopScreen({
         return;
       }
       if (key.upArrow || input === 'k') {
-        setSelectedIndex((prev) => Math.max(0, prev - 1));
+        setSelectedIndex(prev => Math.max(0, prev - 1));
         return;
       }
       if (key.downArrow || input === 'j') {
-        setSelectedIndex((prev) => Math.min(Math.max(0, messages.length - 1), prev + 1));
+        setSelectedIndex(prev => Math.min(Math.max(0, messages.length - 1), prev + 1));
         return;
       }
       if (key.pageUp) {
-        setSelectedIndex((prev) => Math.max(0, prev - 10));
+        setSelectedIndex(prev => Math.max(0, prev - 10));
         return;
       }
       if (key.pageDown) {
-        setSelectedIndex((prev) => Math.min(Math.max(0, messages.length - 1), prev + 10));
+        setSelectedIndex(prev => Math.min(Math.max(0, messages.length - 1), prev + 10));
         return;
       }
       if (input === 'c' || input === 'i' || key.return) {
         if (isGuest) {
-          setNotice('게스트는 읽기 전용이에요. 로그인 후 채팅할 수 있어요.');
+          setNotice({
+            tone: 'warning',
+            message: '게스트는 읽기 전용이에요. 로그인 후 채팅할 수 있어요.',
+          });
           return;
         }
         setComposing(true);
-        setNotice('');
+        setNotice(null);
         return;
       }
       if (input === 'd' && isAdmin) {
@@ -235,9 +326,32 @@ export function RoofTopScreen({
     { isActive: active },
   );
 
-  const listHeight = Math.max(4, height - 8);
-  const startOffset = Math.max(0, Math.min(selectedIndex - Math.floor(listHeight / 2), Math.max(0, messages.length - listHeight)));
-  const visible = messages.slice(startOffset, startOffset + listHeight);
+  const selectedMsg = messages[selectedIndex] ?? null;
+  const rowLeftBudget = Math.max(10, width - 13);
+  const selectedRowText = selectedMsg
+    ? `@${selectedMsg.authorNickname}: ${selectedMsg.body}`
+    : '';
+  const showLongPreview = Boolean(
+    selectedMsg &&
+      (selectedMsg.body.includes('\n') || displayWidth(selectedRowText) > rowLeftBudget),
+  );
+  const previewStripLines = showLongPreview
+    ? wrapLinesByWidth(selectedRowText, Math.max(16, width - 4)).slice(0, 2)
+    : [];
+  const previewRows = showLongPreview ? Math.max(1, previewStripLines.length) : 0;
+  const bottomBarRows = confirmDeleteId ? 1 : composing ? 4 : 1;
+  const hasNotice = Boolean(notice);
+  const listHeight = Math.max(3, height - 1 - bottomBarRows - previewRows - (hasNotice ? 1 : 0));
+
+  const scrollWindow = computeScrollWindow(messages.length, selectedIndex, listHeight);
+  const actorLabel = actor.nickname ? `@${actor.nickname}` : '게스트(읽기 전용)';
+  const rightMeta =
+    messages.length > 0
+      ? `${actorLabel} · ${scrollWindow.positionLabel}`
+      : `${actorLabel} · 0건`;
+
+  const draftBudget = Math.max(6, width - 9);
+  const clippedDraft = tailByWidth(draft, draftBudget);
 
   return (
     <Box flexDirection="column" width={width} height={height} overflow="hidden">
@@ -245,30 +359,39 @@ export function RoofTopScreen({
         tokens={tokens}
         title="RoofTop · 실시간 채팅"
         subtitle="최근 100건 · 14일 보관"
-        rightMeta={
-          actor.nickname
-            ? `@${actor.nickname} · ${messages.length}건`
-            : `게스트(읽기 전용) · ${messages.length}건`
-        }
+        rightMeta={rightMeta}
         focused={!composing}
         flexGrow={1}
       >
-        <Box flexDirection="column" height={listHeight} overflow="hidden">
-          {visible.length === 0 ? (
+        <ClickableBox
+          flexDirection="column"
+          height={listHeight}
+          overflow="hidden"
+          onWheel={dir => {
+            setSelectedIndex(prev =>
+              Math.max(0, Math.min(Math.max(0, messages.length - 1), prev + dir)),
+            );
+          }}
+        >
+          {messages.length === 0 ? (
             <EmptyState
               tokens={tokens}
               title="아직 RoofTop 메시지가 없어요."
-              hint={isGuest ? '로그인 후 채팅에 참여할 수 있습니다.' : 'Enter 또는 c 키를 눌러 첫 인사를 남겨보세요.'}
+              hint={
+                isGuest
+                  ? '로그인 후 채팅에 참여할 수 있습니다.'
+                  : 'Enter 또는 c 키를 눌러 첫 인사를 남겨보세요.'
+              }
             />
           ) : (
-            visible.map((msg, idx) => {
-              const actualIndex = startOffset + idx;
+            messages.slice(scrollWindow.start, scrollWindow.end).map((msg, idx) => {
+              const actualIndex = scrollWindow.start + idx;
               return (
                 <ListRow
                   key={msg.id}
                   tokens={tokens}
                   selected={actualIndex === selectedIndex}
-                  primary={`@${msg.authorNickname}: ${msg.body}`}
+                  primary={`@${msg.authorNickname}: ${msg.body.replace(/\s+/g, ' ')}`}
                   right={formatKstHm(msg.sentAt)}
                   width={width - 4}
                   onClick={() => setSelectedIndex(actualIndex)}
@@ -276,7 +399,24 @@ export function RoofTopScreen({
               );
             })
           )}
-        </Box>
+        </ClickableBox>
+
+        {showLongPreview ? (
+          <Box
+            flexDirection="column"
+            height={previewRows}
+            paddingX={1}
+            backgroundColor={tokens.surface.card}
+            overflow="hidden"
+          >
+            {previewStripLines.map((line, i) => (
+              <Text key={i} color={tokens.ink.ink2} wrap="truncate-end">
+                {i === 0 ? `${GLYPHS.accentBar} ` : '  '}
+                {truncateByWidth(line, Math.max(12, width - 6))}
+              </Text>
+            ))}
+          </Box>
+        ) : null}
 
         {confirmDeleteId ? (
           <NoticeBanner
@@ -286,22 +426,30 @@ export function RoofTopScreen({
           />
         ) : composing ? (
           <Box
+            flexDirection="column"
             borderStyle="round"
             borderColor={tokens.border.active}
             borderBackgroundColor={tokens.surface.canvas}
             paddingX={1}
             backgroundColor={tokens.surface.canvas}
+            overflow="hidden"
           >
-            <Text color={tokens.accent.primary} bold>
-              {GLYPHS.pointer}{' '}
-            </Text>
-            <Text color={tokens.fg.primary}>
-              {draft}█
-            </Text>
-            <Text color={tokens.fg.muted}> (Enter 전송 · Esc 취소)</Text>
+            <Box flexDirection="row" overflow="hidden">
+              <Text color={tokens.accent.primary} bold>
+                {GLYPHS.pointer}{' '}
+              </Text>
+              <Text color={tokens.ink.ink1} wrap="truncate-end">
+                {clippedDraft}█
+              </Text>
+            </Box>
+            <Box justifyContent="flex-end" overflow="hidden">
+              <Text color={tokens.ink.ink4} wrap="truncate-end">
+                (Enter 전송 · Esc 취소)
+              </Text>
+            </Box>
           </Box>
         ) : (
-          <Box flexDirection="row" gap={1}>
+          <Box flexDirection="row" gap={1} overflow="hidden">
             {!isGuest ? (
               <ActionButton
                 tokens={tokens}
@@ -310,17 +458,18 @@ export function RoofTopScreen({
                 active
                 onClick={() => {
                   setComposing(true);
-                  setNotice('');
+                  setNotice(null);
                 }}
               />
             ) : (
-              <Text color={tokens.fg.muted}>게스트 읽기 전용</Text>
+              <Text color={tokens.ink.ink4}>게스트 읽기 전용</Text>
             )}
             {isAdmin && messages[selectedIndex] ? (
               <ActionButton
                 tokens={tokens}
                 shortcut="d"
                 label="삭제"
+                tone="danger"
                 onClick={() => {
                   const target = messages[selectedIndex];
                   if (target) setConfirmDeleteId(target.id);
@@ -343,7 +492,7 @@ export function RoofTopScreen({
         )}
       </Panel>
 
-      {notice ? <NoticeBanner tokens={tokens} tone="warning" message={notice} /> : null}
+      {notice ? <NoticeBanner tokens={tokens} tone={notice.tone} message={notice.message} /> : null}
     </Box>
   );
 }
