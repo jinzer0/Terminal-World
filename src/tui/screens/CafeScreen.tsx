@@ -25,8 +25,10 @@ export interface CafeScreenProps {
   theme?: ServiceTheme;
   width?: number;
   height?: number;
+  active?: boolean;
   onBack: () => void;
   onOpenRecruitment?: () => void;
+  onReportTarget?: (targetKind: 'post' | 'comment', targetId: string, summary: string) => void;
 }
 
 type CafeMode = 'boards' | 'posts' | 'detail' | 'createPost' | 'editPost' | 'createComment';
@@ -44,8 +46,10 @@ export function CafeScreen({
   theme = 'dark',
   width = 96,
   height = 26,
+  active = true,
   onBack,
   onOpenRecruitment,
+  onReportTarget,
 }: CafeScreenProps) {
   const tokens = useMemo(() => resolveDesignTokens(theme), [theme]);
   const [boards, setBoards] = useState<BoardRecord[]>([]);
@@ -111,7 +115,8 @@ export function CafeScreen({
     [boardService],
   );
 
-  useInput((input, key) => {
+  useInput(
+    (input, key) => {
     if (mode === 'createPost' || mode === 'editPost') {
       if (key.escape) {
         setMode(mode === 'editPost' ? 'detail' : 'posts');
@@ -257,6 +262,24 @@ export function CafeScreen({
         }
         return;
       }
+      if (input === 'r' && onReportTarget) {
+        if (!currentMember) {
+          setErrorMessage('로그인한 회원만 신고할 수 있어요.');
+          return;
+        }
+        onReportTarget('post', detail.id, `[게시글] ${detail.title}`);
+        return;
+      }
+      if (input === 'R' && onReportTarget) {
+        const comment = detail.comments[commentIndex];
+        if (!comment) return;
+        if (!currentMember) {
+          setErrorMessage('로그인한 회원만 신고할 수 있어요.');
+          return;
+        }
+        onReportTarget('comment', comment.id, `[댓글] @${comment.authorNickname}: ${comment.body}`);
+        return;
+      }
       if (input === 'x') {
         const comment = detail.comments[commentIndex];
         if (!comment) return;
@@ -341,7 +364,7 @@ export function CafeScreen({
       }
       setMode('posts');
     }
-  });
+  }, { isActive: active });
 
   const splitBoards = width >= 88 && (mode === 'boards' || mode === 'posts');
   const boardRailWidth = splitBoards ? 26 : width;
@@ -468,7 +491,8 @@ export function CafeScreen({
               )}
             </Box>
             <Text color={tokens.fg.muted} wrap="truncate-end">
-              c 댓글 {GLYPHS.separator} e 수정 {GLYPHS.separator} d 글삭제 {GLYPHS.separator} x 댓글삭제{' '}
+              c 댓글 {GLYPHS.separator} e 수정 {GLYPHS.separator} d 글삭제 {GLYPHS.separator} x 댓글삭제
+              {onReportTarget ? ` ${GLYPHS.separator} r 글신고 ${GLYPHS.separator} R 댓글신고` : ''}{' '}
               {GLYPHS.separator} Esc 목록
             </Text>
           </Panel>

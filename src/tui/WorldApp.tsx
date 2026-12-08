@@ -8,7 +8,8 @@ import type { DiscoveryService } from '../core/discovery-service.js';
 import type { FocusService } from '../core/focus-service.js';
 import type { GuestbookService } from '../core/guestbook-service.js';
 import type { IntegrationAuthService } from '../core/integration-auth-service.js';
-import type { ModerationService } from '../core/moderation-service.js';
+import type { ModerationService, ReportTargetKind } from '../core/moderation-service.js';
+import { toServiceError } from '../core/errors.js';
 import type { NoticeService } from '../core/notice-service.js';
 import type { PresenceService } from '../core/presence-service.js';
 import type { ProfileService } from '../core/profile-service.js';
@@ -18,6 +19,7 @@ import type { ServiceTheme } from '../service/validation.js';
 import { getThemePalette } from './components/Themes.js';
 import { CommandPalette, type PaletteCommand } from './design/CommandPalette.js';
 import { ClickableBox } from './design/pointer.js';
+import { ReportModal, type ReportTargetRequest } from './design/ReportModal.js';
 import {
   ActionButton,
   Divider,
@@ -175,6 +177,7 @@ export function WorldApp({
   const [inspectorVisible, setInspectorVisible] = useState(true);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [helpVisible, setHelpVisible] = useState(false);
+  const [pendingReport, setPendingReport] = useState<ReportTargetRequest | null>(null);
   const [themeOverride, setThemeOverride] = useState<ServiceTheme | null>(null);
   const [statusNotice, setStatusNotice] = useState<{
     tone: 'success' | 'warning' | 'error' | 'info';
@@ -203,7 +206,7 @@ export function WorldApp({
         onExit?.();
         return;
       }
-      if (viewer && columns >= 80 && rows >= 24 && key.ctrl && input === 'k') {
+      if (viewer && columns >= 80 && rows >= 24 && !pendingReport && key.ctrl && input === 'k') {
         setHelpVisible(false);
         setPaletteOpen(prev => !prev);
       }
@@ -441,6 +444,39 @@ export function WorldApp({
   useEffect(() => {
     setCursor(c => Math.max(0, Math.min(c, Math.max(0, menuItems.length - 1))));
   }, [menuItems.length]);
+
+  const openReportModal = (targetKind: ReportTargetKind, targetId: string, summary: string) => {
+    if (!viewer || viewer.isGuest || !viewer.memberId) {
+      setStatusNotice({ tone: 'warning', message: '로그인한 회원만 콘텐츠를 신고할 수 있습니다.' });
+      return;
+    }
+    if (!moderationService) {
+      setStatusNotice({ tone: 'warning', message: '신고 서비스가 연결되지 않았습니다.' });
+      return;
+    }
+    setPaletteOpen(false);
+    setHelpVisible(false);
+    setPendingReport({ targetKind, targetId, summary });
+  };
+
+  const handleSubmitReport = (reason: string): string | null => {
+    if (!pendingReport || !moderationService || !viewer || viewer.isGuest || !viewer.memberId) {
+      return '로그인한 회원만 신고할 수 있습니다.';
+    }
+    try {
+      moderationService.createReport({
+        reporterMemberId: viewer.memberId,
+        targetKind: pendingReport.targetKind,
+        targetId: pendingReport.targetId,
+        reason,
+      });
+      setPendingReport(null);
+      setStatusNotice({ tone: 'success', message: '신고가 접수되었습니다. 내 신고 목록에서 상태를 확인할 수 있습니다.' });
+      return null;
+    } catch (err) {
+      return toServiceError(err).message;
+    }
+  };
 
   const enterTarget = (target: ActiveWorldScreen) => {
     setStatusNotice(null);
@@ -1021,6 +1057,12 @@ export function WorldApp({
             width={stageDims.stageWidth}
             height={stageDims.stageHeight}
             onBack={handleBackToWorld}
+            onReportTarget={
+              moderationService
+                ? (targetKind, targetId) =>
+                    openReportModal(targetKind, targetId, `방명록 항목 (${targetId})`)
+                : undefined
+            }
           />
         );
       }
@@ -1061,10 +1103,16 @@ export function WorldApp({
             theme={activeTheme}
             width={stageDims.stageWidth}
             height={stageDims.stageHeight}
+            active={!paletteOpen && !helpVisible && !pendingReport}
             onBack={handleBackToWorld}
             onOpenRecruitment={
               recruitmentService
                 ? () => enterTarget({ kind: 'space', spaceId: 'space:recruitment' })
+                : undefined
+            }
+            onReportTarget={
+              moderationService
+                ? (targetKind, targetId, summary) => openReportModal(targetKind, targetId, summary)
                 : undefined
             }
           />
@@ -1097,8 +1145,14 @@ export function WorldApp({
             theme={activeTheme}
             width={stageDims.stageWidth}
             height={stageDims.stageHeight}
-            active={!paletteOpen && !helpVisible}
+            active={!paletteOpen && !helpVisible && !pendingReport}
             onBack={handleBackToWorld}
+            onReportMessage={
+              moderationService
+                ? (messageId, authorNickname) =>
+                    openReportModal('chat', messageId, `@${authorNickname}의 RoofTop 메시지`)
+                : undefined
+            }
           />
         );
       }
@@ -1488,8 +1542,17 @@ export function WorldApp({
     );
   };
 
-  // Overlay modal: Rounded Command Palette or Rounded Help Sheet
-  const overlayNode = paletteOpen ? (
+  // Overlay modal: Report Modal, Rounded Command Palette, or Rounded Help Sheet
+  const overlayNode = pendingReport ? (
+    <ReportModal
+      tokens={tokens}
+      target={pendingReport}
+      width={columns}
+      height={rows}
+      onSubmit={handleSubmitReport}
+      onCancel={() => setPendingReport(null)}
+    />
+  ) : paletteOpen ? (
     <CommandPalette
       tokens={tokens}
       commands={paletteCommands}
