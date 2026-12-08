@@ -1,15 +1,36 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Box, Text, useInput, usePaste, useStdout } from 'ink';
 import type { AuthService, MemberRecord, SignupResult } from '../../core/auth-service.js';
 import { toServiceError } from '../../core/errors.js';
 import { inputActions } from '../../ui/Input.js';
 import { SecretInput } from '../components/SecretInput.js';
-import { getThemePalette, type ThemePalette } from '../components/Themes.js';
+import type { ThemePalette } from '../components/Themes.js';
 import {
   ClickableBox,
   copyToTerminalClipboard,
   usePauseMouseCapture,
 } from '../design/pointer.js';
+import {
+  ActionButton,
+  Divider,
+  KeyHintBar,
+  KeyValueRow,
+  NoticeBanner,
+  Panel,
+  StatusBadge,
+  TabBar,
+  type KeyHint,
+  type TabBarItem,
+} from '../design/primitives.js';
+import {
+  displayWidth,
+  dropLastGrapheme,
+  GLYPHS,
+  resolveDesignTokens,
+  sliceByWidth,
+  truncateByWidth,
+  type SemanticTokens,
+} from '../design/tokens.js';
 
 export type AuthGateMode = 'guest' | 'login' | 'signup' | 'recover';
 
@@ -28,17 +49,18 @@ export interface AuthGateScreenProps {
   width: number;
   height: number;
   theme?: ThemePalette;
+  tokens?: SemanticTokens;
   onAuthenticated: (member: MemberRecord) => void;
   onGuestEnter: () => void;
   onRecover?: (input: AccountRecoveryInput) => AccountRecoveryResult | void;
   onExit?: () => void;
 }
 
-const MODES: readonly { id: AuthGateMode; label: string }[] = [
-  { id: 'guest', label: '게스트 둘러보기' },
-  { id: 'login', label: '로그인' },
-  { id: 'signup', label: '회원가입' },
-  { id: 'recover', label: '계정 복구' },
+const MODE_TABS: readonly TabBarItem[] = [
+  { id: 'guest', shortcut: '1', label: '게스트 둘러보기', compactLabel: '게스트' },
+  { id: 'login', shortcut: '2', label: '로그인', compactLabel: '로그인' },
+  { id: 'signup', shortcut: '3', label: '회원가입', compactLabel: '가입' },
+  { id: 'recover', shortcut: '4', label: '계정 복구', compactLabel: '복구' },
 ];
 
 const CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]/gu;
@@ -51,7 +73,8 @@ function SingleLineField({
   placeholder,
   width = 36,
   compact = false,
-  theme,
+  tokens,
+  onFocus,
   onSubmit,
 }: {
   label: string;
@@ -61,7 +84,8 @@ function SingleLineField({
   placeholder: string;
   width?: number;
   compact?: boolean;
-  theme: ThemePalette;
+  tokens: SemanticTokens;
+  onFocus?: () => void;
   onSubmit?: () => void;
 }) {
   usePaste(
@@ -82,9 +106,8 @@ function SingleLineField({
           return;
         }
         if (action.kind === 'backspace' || action.kind === 'delete') {
-          const pts = Array.from(value);
-          if (pts.length > 0) {
-            onChange(pts.slice(0, -1).join(''));
+          if (value.length > 0) {
+            onChange(dropLastGrapheme(value));
           }
           return;
         }
@@ -97,35 +120,79 @@ function SingleLineField({
     { isActive: focused },
   );
 
+  const innerCols = Math.max(8, width - 4);
+  const valueWidth = displayWidth(value);
+  const clippedValue =
+    valueWidth > innerCols - (focused ? 1 : 0)
+      ? sliceByWidth(
+          value,
+          Math.max(0, valueWidth - (innerCols - (focused ? 1 : 0))),
+          innerCols - (focused ? 1 : 0),
+        )
+      : value;
+
+  const renderInner = () => {
+    if (!value && !focused) {
+      return (
+        <Text color={tokens.ink.ink4} wrap="truncate-end">
+          {truncateByWidth(placeholder, innerCols)}
+        </Text>
+      );
+    }
+    return (
+      <Box overflow="hidden">
+        <Text color={tokens.ink.ink1} wrap="truncate-end">
+          {clippedValue}
+        </Text>
+        {focused ? (
+          <Text inverse color={tokens.accent.primary}>
+            {' '}
+          </Text>
+        ) : null}
+      </Box>
+    );
+  };
+
   if (compact) {
     return (
-      <Box>
-        <Text color={focused ? theme.accent : theme.muted} bold={focused}>
-          {focused ? '› ' : '  '}
-          {label}:{' '}
+      <Box flexDirection="column">
+        <Text color={focused ? tokens.accent.primary : tokens.ink.ink3} bold={focused} wrap="truncate-end">
+          {truncateByWidth(label, width)}
         </Text>
-        <Text color={value ? theme.text : theme.muted} backgroundColor={focused ? theme.selected : undefined}>
-          {` ${value || placeholder}${focused ? '_' : ''} `}
-        </Text>
+        <ClickableBox
+          onClick={onFocus}
+          flexDirection="row"
+          width={width}
+          backgroundColor={focused && !tokens.noColor ? tokens.surface.active : tokens.surface.card}
+          paddingX={1}
+          overflow="hidden"
+        >
+          <Text color={focused ? tokens.accent.primary : tokens.ink.ink4} bold={focused}>
+            {focused ? `${GLYPHS.accentBar} ` : '  '}
+          </Text>
+          {renderInner()}
+        </ClickableBox>
       </Box>
     );
   }
 
   return (
     <Box flexDirection="column">
-      <Text color={focused ? theme.accent : theme.muted}>{label}</Text>
-      <Box
+      <Text color={focused ? tokens.accent.primary : tokens.ink.ink3} bold={focused} wrap="truncate-end">
+        {truncateByWidth(label, width)}
+      </Text>
+      <ClickableBox
+        onClick={onFocus}
         width={width}
         borderStyle="round"
-        borderColor={focused ? theme.accent : theme.border}
-        borderBackgroundColor={theme.background}
+        borderColor={focused ? tokens.border.active : tokens.border.inactive}
+        borderBackgroundColor={tokens.surface.canvas}
+        backgroundColor={tokens.surface.canvas}
         paddingX={1}
+        overflow="hidden"
       >
-        <Text color={value ? theme.text : theme.muted}>
-          {value || placeholder}
-          {focused ? '_' : ''}
-        </Text>
-      </Box>
+        {renderInner()}
+      </ClickableBox>
     </Box>
   );
 }
@@ -134,12 +201,18 @@ export function AuthGateScreen({
   authService,
   width,
   height,
-  theme = getThemePalette('dark'),
+  theme,
+  tokens: providedTokens,
   onAuthenticated,
   onGuestEnter,
   onRecover,
   onExit,
 }: AuthGateScreenProps) {
+  const t = useMemo(
+    () => providedTokens ?? resolveDesignTokens(theme?.id ?? 'dark'),
+    [providedTokens, theme?.id],
+  );
+
   const [mode, setMode] = useState<AuthGateMode>('guest');
   const [focusIdx, setFocusIdx] = useState(0); // 0 = tab bar
   const [loginId, setLoginId] = useState('');
@@ -152,7 +225,11 @@ export function AuthGateScreen({
   const [recoveryReceipt, setRecoveryReceipt] = useState<{ loginId: string; recoveryCode?: string } | null>(null);
   const [copyNotice, setCopyNotice] = useState('');
   const { stdout } = useStdout();
+
   const isCompact = height < 28;
+  const containerWidth = Math.max(40, Math.min(76, width - 4));
+  const innerWidth = Math.max(32, containerWidth - 2);
+  const fieldWidth = Math.max(28, Math.min(54, innerWidth - 2));
 
   // Pause terminal mouse capture while displaying a 1-time recovery code so users can freely drag-select it!
   usePauseMouseCapture(Boolean(signupReceipt || recoveryReceipt));
@@ -173,10 +250,19 @@ export function AuthGateScreen({
   const fields = fieldsForMode();
   const activeField = fields[Math.min(focusIdx, fields.length - 1)] ?? 'tabs';
 
-  const switchMode = (nextMode: AuthGateMode) => {
+  const selectMode = (nextMode: AuthGateMode, moveToField: boolean) => {
+    if (nextMode !== mode) {
+      setPassword('');
+      setPasswordConfirm('');
+      setRecoveryCode('');
+    }
     setMode(nextMode);
-    setFocusIdx(nextMode === 'guest' ? 1 : 1);
+    setFocusIdx(moveToField ? 1 : 0);
     setError('');
+  };
+
+  const switchMode = (nextMode: AuthGateMode) => {
+    selectMode(nextMode, true);
   };
 
   const handleSubmit = () => {
@@ -215,34 +301,45 @@ export function AuthGateScreen({
     }
   };
 
+  const handleCopyCode = (code: string | undefined, message: string) => {
+    if (!code) return;
+    if (copyToTerminalClipboard(stdout, code)) {
+      setCopyNotice(message);
+    }
+  };
+
+  const handleConfirmReceipt = () => {
+    setCopyNotice('');
+    if (signupReceipt) {
+      onAuthenticated(signupReceipt.member);
+      return;
+    }
+    if (recoveryReceipt) {
+      setRecoveryReceipt(null);
+      selectMode('login', true);
+    }
+  };
+
   useInput(
     (input, key) => {
       if (signupReceipt) {
         if (input === 'c' || input === 'C') {
-          if (copyToTerminalClipboard(stdout, signupReceipt.recoveryCode)) {
-            setCopyNotice('✓ 복구 코드를 클립보드에 복사했습니다 (OSC 52)');
-          }
+          handleCopyCode(signupReceipt.recoveryCode, '복구 코드를 클립보드에 복사했습니다 (OSC 52).');
           return;
         }
         if (key.return || input === ' ') {
-          setCopyNotice('');
-          onAuthenticated(signupReceipt.member);
+          handleConfirmReceipt();
         }
         return;
       }
 
       if (recoveryReceipt) {
         if ((input === 'c' || input === 'C') && recoveryReceipt.recoveryCode) {
-          if (copyToTerminalClipboard(stdout, recoveryReceipt.recoveryCode)) {
-            setCopyNotice('✓ 새 복구 코드를 클립보드에 복사했습니다 (OSC 52)');
-          }
+          handleCopyCode(recoveryReceipt.recoveryCode, '새 복구 코드를 클립보드에 복사했습니다 (OSC 52).');
           return;
         }
         if (key.return || input === ' ') {
-          setCopyNotice('');
-          setRecoveryReceipt(null);
-          setMode('login');
-          setFocusIdx(1);
+          handleConfirmReceipt();
         }
         return;
       }
@@ -262,18 +359,17 @@ export function AuthGateScreen({
         setFocusIdx(prev => Math.max(0, prev - 1));
         return;
       }
-      if (key.downArrow && activeField !== 'tabs') {
+      if (key.downArrow) {
         setFocusIdx(prev => Math.min(fields.length - 1, prev + 1));
         return;
       }
 
       if (activeField === 'tabs') {
         if (key.leftArrow || key.rightArrow) {
-          const idx = MODES.findIndex(m => m.id === mode);
+          const idx = MODE_TABS.findIndex(m => m.id === mode);
           const delta = key.leftArrow ? -1 : 1;
-          const next = MODES[(idx + delta + MODES.length) % MODES.length]!;
-          setMode(next.id);
-          setError('');
+          const next = MODE_TABS[(idx + delta + MODE_TABS.length) % MODE_TABS.length]!;
+          selectMode(next.id as AuthGateMode, false);
           return;
         }
         if (key.return) {
@@ -301,52 +397,80 @@ export function AuthGateScreen({
         flexDirection="column"
         width={width}
         height={height}
-        backgroundColor={theme.background}
-        padding={2}
+        backgroundColor={t.surface.canvas}
+        alignItems="center"
+        justifyContent={height >= 28 ? 'center' : 'flex-start'}
+        overflow="hidden"
       >
-        <Box
-          flexDirection="column"
-          borderStyle="round"
-          borderColor={theme.warning}
-          borderBackgroundColor={theme.background}
-          backgroundColor={theme.background}
-          paddingX={2}
-          paddingY={1}
+        <Panel
+          tokens={t}
+          variant="editorial"
+          title={`회원가입 완료 ${GLYPHS.dot} @${signupReceipt.member.nickname} 님 환영합니다`}
+          rightMeta={`슬롯 #${signupReceipt.personalSpace.gridSlot + 1}`}
+          focused
+          width={containerWidth}
+          paddingX={1}
+          paddingY={0}
         >
-          <Text bold color={theme.success}>
-            회원가입 완료 · @{signupReceipt.member.nickname} 님 환영합니다!
-          </Text>
-          <Box marginTop={1}>
-            <Text color={theme.warning} bold>
-              1회성 32자리 계정 복구 코드 (이번 한 번만 표시됩니다 — 반드시 안전하게 보관하세요):
-            </Text>
+          <Divider tokens={t} width={innerWidth} />
+          <Box marginTop={isCompact ? 0 : 1} flexDirection="column">
+            <StatusBadge
+              tokens={t}
+              tone="warning"
+              label="1회성 32자리 계정 복구 코드 (이번 한 번만 표시됩니다 — 안전하게 보관하세요)"
+            />
+            <Box
+              marginTop={1}
+              marginBottom={1}
+              backgroundColor={t.surface.card}
+              paddingX={2}
+              paddingY={isCompact ? 0 : 1}
+              overflow="hidden"
+            >
+              <Text bold color={t.accent.primary}>
+                {signupReceipt.recoveryCode}
+              </Text>
+            </Box>
+            <KeyValueRow
+              tokens={t}
+              label="개인 공간"
+              value={`슬롯 #${signupReceipt.personalSpace.gridSlot + 1} 자동 생성됨`}
+              labelWidth={10}
+              maxWidth={innerWidth}
+            />
+            <KeyValueRow
+              tokens={t}
+              label="복사 안내"
+              value="마우스 드래그 또는 c 키(OSC 52)"
+              labelWidth={10}
+              maxWidth={innerWidth}
+              valueColor={t.ink.ink3}
+            />
           </Box>
-          <Box
-            marginTop={1}
-            marginBottom={1}
-            borderStyle="round"
-            borderColor={theme.accent}
-            borderBackgroundColor={theme.background}
-            backgroundColor={theme.background}
-            paddingX={2}
-          >
-            <Text bold color={theme.accent}>
-              {signupReceipt.recoveryCode}
-            </Text>
+          {copyNotice ? (
+            <Box marginTop={1}>
+              <NoticeBanner tokens={t} tone="success" message={copyNotice} />
+            </Box>
+          ) : null}
+          <Box marginTop={1} gap={2} flexDirection="row">
+            <ActionButton
+              tokens={t}
+              shortcut="c"
+              label="복구 코드 복사"
+              onClick={() =>
+                handleCopyCode(signupReceipt.recoveryCode, '복구 코드를 클립보드에 복사했습니다 (OSC 52).')
+              }
+            />
+            <ActionButton
+              tokens={t}
+              shortcut="Enter"
+              label="복구 코드 보관 완료 · 월드 입장"
+              active
+              tone="accent"
+              onClick={handleConfirmReceipt}
+            />
           </Box>
-          <Text color={theme.muted}>
-            마우스 드래그로 직접 복사하거나, c 키를 눌러 클립보드에 복사할 수 있습니다.
-          </Text>
-          {copyNotice ? <Text color={theme.success}>{copyNotice}</Text> : null}
-          <Text color={theme.muted}>
-            개인 공간 슬롯 #{signupReceipt.personalSpace.gridSlot + 1}이 자동 생성되었습니다.
-          </Text>
-          <Box marginTop={1}>
-            <Text inverse color={theme.success}>
-              {' [복구 코드를 안전하게 보관했습니다 · Enter로 월드 입장] '}
-            </Text>
-          </Box>
-        </Box>
+        </Panel>
       </Box>
     );
   }
@@ -357,264 +481,340 @@ export function AuthGateScreen({
         flexDirection="column"
         width={width}
         height={height}
-        backgroundColor={theme.background}
-        padding={2}
+        backgroundColor={t.surface.canvas}
+        alignItems="center"
+        justifyContent={height >= 28 ? 'center' : 'flex-start'}
+        overflow="hidden"
       >
-        <Box
-          flexDirection="column"
-          borderStyle="round"
-          borderColor={theme.success}
-          borderBackgroundColor={theme.background}
-          backgroundColor={theme.background}
-          paddingX={2}
-          paddingY={1}
+        <Panel
+          tokens={t}
+          variant="editorial"
+          title={`계정 복구 완료 ${GLYPHS.dot} ${recoveryReceipt.loginId}`}
+          focused
+          width={containerWidth}
+          paddingX={1}
+          paddingY={0}
         >
-          <Text bold color={theme.success}>
-            계정 복구 완료 · {recoveryReceipt.loginId}
-          </Text>
-          <Text color={theme.text}>
-            비밀번호가 변경되었고 기존 세션과 연동 자격이 모두 해제되었습니다.
-          </Text>
-          {recoveryReceipt.recoveryCode ? (
-            <>
-              <Box marginTop={1}>
-                <Text color={theme.warning} bold>
-                  새 1회성 32자리 계정 복구 코드 (이번 한 번만 표시됩니다):
-                </Text>
-              </Box>
-              <Box
-                marginTop={1}
-                marginBottom={1}
-                borderStyle="round"
-                borderColor={theme.accent}
-                borderBackgroundColor={theme.background}
-                backgroundColor={theme.background}
-                paddingX={2}
-              >
-                <Text bold color={theme.accent}>
-                  {recoveryReceipt.recoveryCode}
-                </Text>
-              </Box>
-              <Text color={theme.muted}>
-                마우스 드래그로 직접 복사하거나, c 키를 눌러 클립보드에 복사할 수 있습니다.
-              </Text>
-              {copyNotice ? <Text color={theme.success}>{copyNotice}</Text> : null}
-            </>
-          ) : null}
-          <Box marginTop={1}>
-            <Text inverse color={theme.success}>
-              {' [확인 · Enter로 로그인 화면 이동] '}
-            </Text>
+          <Divider tokens={t} width={innerWidth} />
+          <Box marginTop={isCompact ? 0 : 1} flexDirection="column">
+            <KeyValueRow
+              tokens={t}
+              label="처리 결과"
+              value="비밀번호 변경 · 기존 세션 및 연동 자격 모두 해제됨"
+              labelWidth={10}
+              maxWidth={innerWidth}
+              valueColor={t.status.success}
+            />
+            {recoveryReceipt.recoveryCode ? (
+              <>
+                <Box marginTop={1}>
+                  <StatusBadge
+                    tokens={t}
+                    tone="warning"
+                    label="새 1회성 32자리 계정 복구 코드 (이번 한 번만 표시됩니다)"
+                  />
+                </Box>
+                <Box
+                  marginTop={1}
+                  marginBottom={1}
+                  backgroundColor={t.surface.card}
+                  paddingX={2}
+                  paddingY={isCompact ? 0 : 1}
+                  overflow="hidden"
+                >
+                  <Text bold color={t.accent.primary}>
+                    {recoveryReceipt.recoveryCode}
+                  </Text>
+                </Box>
+                <KeyValueRow
+                  tokens={t}
+                  label="복사 안내"
+                  value="마우스 드래그 또는 c 키(OSC 52)"
+                  labelWidth={10}
+                  maxWidth={innerWidth}
+                  valueColor={t.ink.ink3}
+                />
+              </>
+            ) : null}
           </Box>
-        </Box>
+          {copyNotice ? (
+            <Box marginTop={1}>
+              <NoticeBanner tokens={t} tone="success" message={copyNotice} />
+            </Box>
+          ) : null}
+          <Box marginTop={1} gap={2} flexDirection="row">
+            {recoveryReceipt.recoveryCode ? (
+              <ActionButton
+                tokens={t}
+                shortcut="c"
+                label="새 복구 코드 복사"
+                onClick={() =>
+                  handleCopyCode(
+                    recoveryReceipt.recoveryCode,
+                    '새 복구 코드를 클립보드에 복사했습니다 (OSC 52).',
+                  )
+                }
+              />
+            ) : null}
+            <ActionButton
+              tokens={t}
+              shortcut="Enter"
+              label="확인 · 로그인 화면 이동"
+              active
+              tone="accent"
+              onClick={handleConfirmReceipt}
+            />
+          </Box>
+        </Panel>
       </Box>
     );
   }
+
+  const footerHints: KeyHint[] = [
+    { key: '1-4', label: '모드 전환' },
+    { key: 'Tab/↑↓', label: '항목 이동' },
+    { key: 'Enter', label: '실행' },
+    { key: 'Ctrl+C', label: '종료', onClick: onExit },
+  ];
 
   return (
     <Box
       flexDirection="column"
       width={width}
       height={height}
-      backgroundColor={theme.background}
-      paddingX={2}
-      paddingY={1}
+      backgroundColor={t.surface.canvas}
+      alignItems="center"
+      justifyContent={height >= 30 ? 'center' : 'flex-start'}
+      overflow="hidden"
     >
-      <Box justifyContent="space-between" paddingX={1} backgroundColor={theme.panel}>
-        <Text bold color={theme.accent}>
-          ◈ TERMINAL WORLD · 접속 게이트
-        </Text>
-        <Text color={theme.muted}>
-          Tab/↑↓ 이동 │ 1~4 탭 │ Ctrl+C 종료
-        </Text>
-      </Box>
-
-      <Box marginTop={1} marginBottom={1} gap={2}>
-        {MODES.map((item, idx) => {
-          const selected = item.id === mode;
-          const isTabFocus = activeField === 'tabs' && selected;
-          return (
-            <ClickableBox
-              key={item.id}
-              onClick={() => switchMode(item.id)}
-              flexDirection="row"
-            >
-              <Text
-                bold={selected}
-                color={selected ? theme.accent : theme.muted}
-                inverse={isTabFocus}
-              >
-                {` ${selected ? '◉' : '○'} [${idx + 1}] ${item.label} `}
-              </Text>
-            </ClickableBox>
-          );
-        })}
-      </Box>
-
-      <Box
-        flexDirection="column"
-        borderStyle="round"
-        borderColor={theme.accent}
-        borderBackgroundColor={theme.background}
-        backgroundColor={theme.background}
-        paddingX={2}
-        paddingY={1}
-        flexGrow={1}
+      <Panel
+        tokens={t}
+        variant="editorial"
+        title="TERMINAL WORLD · 접속 게이트"
+        rightMeta="SSH / TUI"
+        focused
+        width={containerWidth}
+        height={isCompact ? height : undefined}
+        paddingX={1}
+        paddingY={0}
       >
-        {mode === 'guest' && (
-          <Box flexDirection="column" gap={1}>
-            <Text color={theme.text}>
-              게스트 모드로 공용 공간(Lobby, Cafe, 오픈소스 탐색, 공개 개인 공간)을 둘러볼 수 있습니다.
-            </Text>
-            <Text color={theme.muted}>
-              글쓰기·방명록·채팅·집중 시간 기록에는 회원가입 또는 로그인이 필요합니다.
-            </Text>
-            <Box marginTop={1}>
-              <ClickableBox onClick={handleSubmit} flexDirection="row">
-                <Text inverse={activeField === 'enter'} color={theme.accent}>
-                  {' [게스트로 월드 둘러보기 (Enter)] '}
+        <Box marginTop={0} marginBottom={0}>
+          <TabBar
+            tokens={t}
+            items={MODE_TABS}
+            activeId={mode}
+            focused={activeField === 'tabs'}
+            compact={width < 88}
+            onSelect={id => switchMode(id as AuthGateMode)}
+          />
+        </Box>
+        <Divider tokens={t} width={innerWidth} />
+
+        <Box
+          flexDirection="column"
+          flexGrow={isCompact ? 1 : 0}
+          paddingY={isCompact ? 0 : 1}
+          gap={isCompact ? 0 : 1}
+          overflow="hidden"
+        >
+          {mode === 'guest' && (
+            <Box flexDirection="column" gap={1} marginTop={isCompact ? 1 : 0}>
+              <Text color={t.ink.ink1} wrap="wrap">
+                게스트 모드로 공용 공간(Lobby, Cafe, 오픈소스 탐색, 공개 개인 공간)을 둘러볼 수 있습니다.
+              </Text>
+              <Text color={t.ink.ink3} wrap="wrap">
+                글쓰기·방명록·채팅·집중 시간 기록에는 회원가입 또는 로그인이 필요합니다.
+              </Text>
+              <Box marginTop={isCompact ? 0 : 1}>
+                <ActionButton
+                  tokens={t}
+                  shortcut="Enter"
+                  label="게스트로 월드 둘러보기"
+                  active={activeField === 'enter'}
+                  tone="accent"
+                  onClick={handleSubmit}
+                />
+              </Box>
+            </Box>
+          )}
+
+          {mode === 'login' && (
+            <Box flexDirection="column" gap={isCompact ? 0 : 1}>
+              <SingleLineField
+                label="아이디 (영문·숫자·_- 4~20자, 대소문자 무관)"
+                value={loginId}
+                onChange={setLoginId}
+                focused={activeField === 'loginId'}
+                placeholder="login_id"
+                width={fieldWidth}
+                compact={isCompact}
+                tokens={t}
+                onFocus={() => setFocusIdx(fields.indexOf('loginId'))}
+                onSubmit={() => setFocusIdx(2)}
+              />
+              <Box flexDirection="column">
+                <Text color={activeField === 'password' ? t.accent.primary : t.ink.ink3} bold={activeField === 'password'}>
+                  비밀번호
                 </Text>
-              </ClickableBox>
+                <SecretInput
+                  value={password}
+                  onChange={setPassword}
+                  focused={activeField === 'password'}
+                  width={fieldWidth}
+                  compact={isCompact}
+                  tokens={t}
+                  onFocus={() => setFocusIdx(fields.indexOf('password'))}
+                  onSubmit={handleSubmit}
+                />
+              </Box>
+              <Box marginTop={1}>
+                <ActionButton
+                  tokens={t}
+                  shortcut="Enter"
+                  label="로그인"
+                  active={activeField === 'submit'}
+                  tone="accent"
+                  onClick={handleSubmit}
+                />
+              </Box>
             </Box>
-          </Box>
-        )}
+          )}
 
-        {mode === 'login' && (
-          <Box flexDirection="column" gap={1}>
-            <SingleLineField
-              label="아이디 (영문·숫자·_- 4~20자, 대소문자 무관)"
-              value={loginId}
-              onChange={setLoginId}
-              focused={activeField === 'loginId'}
-              placeholder="login_id"
-              theme={theme}
-              onSubmit={() => setFocusIdx(2)}
-            />
-            <Box flexDirection="column">
-              <Text color={activeField === 'password' ? theme.accent : theme.muted}>비밀번호</Text>
-              <SecretInput
-                value={password}
-                onChange={setPassword}
-                focused={activeField === 'password'}
-                theme={theme}
-                onSubmit={handleSubmit}
+          {mode === 'signup' && (
+            <Box flexDirection="column" gap={0}>
+              <SingleLineField
+                label="아이디 (영문·숫자·_- 4~20자)"
+                value={loginId}
+                onChange={setLoginId}
+                focused={activeField === 'loginId'}
+                placeholder="login_id"
+                width={fieldWidth}
+                compact={isCompact}
+                tokens={t}
+                onFocus={() => setFocusIdx(fields.indexOf('loginId'))}
+                onSubmit={() => setFocusIdx(2)}
               />
-            </Box>
-            <Box marginTop={1}>
-              <ClickableBox onClick={handleSubmit} flexDirection="row">
-                <Text inverse={activeField === 'submit'} color={theme.accent}>
-                  {' [로그인 (Enter)] '}
-                </Text>
-              </ClickableBox>
-            </Box>
-          </Box>
-        )}
-
-        {mode === 'signup' && (
-          <Box flexDirection="column">
-            <SingleLineField
-              label="아이디 (영문·숫자·_- 4~20자)"
-              value={loginId}
-              onChange={setLoginId}
-              focused={activeField === 'loginId'}
-              placeholder="login_id"
-              compact={isCompact}
-              theme={theme}
-              onSubmit={() => setFocusIdx(2)}
-            />
-            <SingleLineField
-              label="닉네임 (한글·영문·숫자·_- 2~12자)"
-              value={nickname}
-              onChange={setNickname}
-              focused={activeField === 'nickname'}
-              placeholder="닉네임"
-              compact={isCompact}
-              theme={theme}
-              onSubmit={() => setFocusIdx(3)}
-            />
-            <Box flexDirection="column">
-              <Text color={activeField === 'password' ? theme.accent : theme.muted}>
-                비밀번호 (ASCII 10~24자, 대/소문자·숫자·특수 3종+)
-              </Text>
-              <SecretInput
-                value={password}
-                onChange={setPassword}
-                focused={activeField === 'password'}
-                theme={theme}
-                onSubmit={() => setFocusIdx(4)}
-              />
-            </Box>
-            <Box flexDirection="column">
-              <Text color={activeField === 'passwordConfirm' ? theme.accent : theme.muted}>
-                비밀번호 확인
-              </Text>
-              <SecretInput
-                value={passwordConfirm}
-                onChange={setPasswordConfirm}
-                focused={activeField === 'passwordConfirm'}
-                theme={theme}
-                onSubmit={handleSubmit}
-              />
-            </Box>
-            <Box marginTop={isCompact ? 0 : 1}>
-              <Text inverse={activeField === 'submit'} color={theme.accent}>
-                {' [회원가입 및 자동 로그인 (Enter)] '}
-              </Text>
-            </Box>
-          </Box>
-        )}
-
-        {mode === 'recover' && (
-          <Box flexDirection="column" gap={1}>
-            <SingleLineField
-              label="아이디"
-              value={loginId}
-              onChange={setLoginId}
-              focused={activeField === 'loginId'}
-              placeholder="login_id"
-              theme={theme}
-              onSubmit={() => setFocusIdx(2)}
-            />
-            <Box flexDirection="column">
-              <Text color={activeField === 'recoveryCode' ? theme.accent : theme.muted}>
-                32자리 복구 코드
-              </Text>
-              <SecretInput
-                value={recoveryCode}
-                onChange={setRecoveryCode}
-                focused={activeField === 'recoveryCode'}
-                theme={theme}
+              <SingleLineField
+                label="닉네임 (한글·영문·숫자·_- 2~12자)"
+                value={nickname}
+                onChange={setNickname}
+                focused={activeField === 'nickname'}
+                placeholder="닉네임"
+                width={fieldWidth}
+                compact={isCompact}
+                tokens={t}
+                onFocus={() => setFocusIdx(fields.indexOf('nickname'))}
                 onSubmit={() => setFocusIdx(3)}
               />
+              <Box flexDirection="column">
+                <Text color={activeField === 'password' ? t.accent.primary : t.ink.ink3} bold={activeField === 'password'} wrap="truncate-end">
+                  비밀번호 (ASCII 10~24자, 대/소문자·숫자·특수 3종+)
+                </Text>
+                <SecretInput
+                  value={password}
+                  onChange={setPassword}
+                  focused={activeField === 'password'}
+                  width={fieldWidth}
+                  compact={isCompact}
+                  tokens={t}
+                  onFocus={() => setFocusIdx(fields.indexOf('password'))}
+                  onSubmit={() => setFocusIdx(4)}
+                />
+              </Box>
+              <Box flexDirection="column">
+                <Text color={activeField === 'passwordConfirm' ? t.accent.primary : t.ink.ink3} bold={activeField === 'passwordConfirm'}>
+                  비밀번호 확인
+                </Text>
+                <SecretInput
+                  value={passwordConfirm}
+                  onChange={setPasswordConfirm}
+                  focused={activeField === 'passwordConfirm'}
+                  width={fieldWidth}
+                  compact={isCompact}
+                  tokens={t}
+                  onFocus={() => setFocusIdx(fields.indexOf('passwordConfirm'))}
+                  onSubmit={handleSubmit}
+                />
+              </Box>
+              <Box marginTop={1}>
+                <ActionButton
+                  tokens={t}
+                  shortcut="Enter"
+                  label="회원가입 및 자동 로그인"
+                  active={activeField === 'submit'}
+                  tone="accent"
+                  onClick={handleSubmit}
+                />
+              </Box>
             </Box>
-            <Box flexDirection="column">
-              <Text color={activeField === 'password' ? theme.accent : theme.muted}>
-                새 비밀번호
-              </Text>
-              <SecretInput
-                value={password}
-                onChange={setPassword}
-                focused={activeField === 'password'}
-                theme={theme}
-                onSubmit={handleSubmit}
-              />
-            </Box>
-            <Box marginTop={1}>
-              <Text inverse={activeField === 'submit'} color={theme.accent}>
-                {' [계정 복구 실행 (Enter)] '}
-              </Text>
-            </Box>
-          </Box>
-        )}
+          )}
 
-        {error ? (
-          <Box marginTop={1}>
-            <Text color={theme.error} bold>
-              오류: {error}
-            </Text>
-          </Box>
-        ) : null}
-      </Box>
+          {mode === 'recover' && (
+            <Box flexDirection="column" gap={isCompact ? 0 : 1}>
+              <SingleLineField
+                label="아이디"
+                value={loginId}
+                onChange={setLoginId}
+                focused={activeField === 'loginId'}
+                placeholder="login_id"
+                width={fieldWidth}
+                compact={isCompact}
+                tokens={t}
+                onFocus={() => setFocusIdx(fields.indexOf('loginId'))}
+                onSubmit={() => setFocusIdx(2)}
+              />
+              <Box flexDirection="column">
+                <Text color={activeField === 'recoveryCode' ? t.accent.primary : t.ink.ink3} bold={activeField === 'recoveryCode'}>
+                  32자리 복구 코드
+                </Text>
+                <SecretInput
+                  value={recoveryCode}
+                  onChange={setRecoveryCode}
+                  focused={activeField === 'recoveryCode'}
+                  width={fieldWidth}
+                  compact={isCompact}
+                  tokens={t}
+                  onFocus={() => setFocusIdx(fields.indexOf('recoveryCode'))}
+                  onSubmit={() => setFocusIdx(3)}
+                />
+              </Box>
+              <Box flexDirection="column">
+                <Text color={activeField === 'password' ? t.accent.primary : t.ink.ink3} bold={activeField === 'password'}>
+                  새 비밀번호
+                </Text>
+                <SecretInput
+                  value={password}
+                  onChange={setPassword}
+                  focused={activeField === 'password'}
+                  width={fieldWidth}
+                  compact={isCompact}
+                  tokens={t}
+                  onFocus={() => setFocusIdx(fields.indexOf('password'))}
+                  onSubmit={handleSubmit}
+                />
+              </Box>
+              <Box marginTop={1}>
+                <ActionButton
+                  tokens={t}
+                  shortcut="Enter"
+                  label="계정 복구 실행"
+                  active={activeField === 'submit'}
+                  tone="accent"
+                  onClick={handleSubmit}
+                />
+              </Box>
+            </Box>
+          )}
+
+          {error ? (
+            <Box marginTop={isCompact ? 0 : 1}>
+              <NoticeBanner tokens={t} tone="error" message={error} />
+            </Box>
+          ) : null}
+        </Box>
+
+        <KeyHintBar tokens={t} hints={footerHints} maxWidth={innerWidth} />
+      </Panel>
     </Box>
   );
 }

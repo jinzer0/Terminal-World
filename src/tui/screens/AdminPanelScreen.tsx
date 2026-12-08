@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Box, Text, useInput, usePaste } from 'ink';
 import { toServiceError } from '../../core/errors.js';
 import type {
@@ -13,7 +13,33 @@ import type { ServiceTheme } from '../../service/validation.js';
 import { inputActions } from '../../ui/Input.js';
 import { ConfirmDialog } from '../components/ConfirmDialog.js';
 import { MultilineInput } from '../components/MultilineInput.js';
-import { getThemePalette, type ThemePalette } from '../components/Themes.js';
+import type { ThemePalette } from '../components/Themes.js';
+import { ClickableBox } from '../design/pointer.js';
+import {
+  ActionButton,
+  computeScrollWindow,
+  Divider,
+  EmptyState,
+  KeyHintBar,
+  KeyValueRow,
+  ListRow,
+  NoticeBanner,
+  Panel,
+  SectionHeader,
+  StatusBadge,
+  TabBar,
+  type KeyHint,
+  type TabBarItem,
+} from '../design/primitives.js';
+import {
+  displayWidth,
+  dropLastGrapheme,
+  GLYPHS,
+  resolveDesignTokens,
+  sliceByWidth,
+  truncateByWidth,
+  type SemanticTokens,
+} from '../design/tokens.js';
 
 export interface AdminPanelScreenProps {
   moderationService: ModerationService;
@@ -21,39 +47,51 @@ export interface AdminPanelScreenProps {
   adminNickname: string;
   width?: number;
   height?: number;
+  active?: boolean;
   theme?: ThemePalette | ServiceTheme;
+  tokens?: SemanticTokens;
   onBack: () => void;
 }
 
 type AdminTab = 'reports' | 'deletions' | 'direct-delete';
 type ReportFilter = 'received' | 'all' | 'reviewed';
+type ReviewFocus = 'outcome' | 'reason' | 'submit';
+type DirectFocus = 'kind' | 'targetId' | 'reason' | 'submit';
 
-const ADMIN_TABS: readonly { id: AdminTab; label: string }[] = [
-  { id: 'reports', label: '1:신고 검토' },
-  { id: 'deletions', label: '2:삭제 이력 (90일)' },
-  { id: 'direct-delete', label: '3:직접 삭제' },
+const ADMIN_TABS: readonly TabBarItem[] = [
+  { id: 'reports', shortcut: '1', label: '신고 검토', compactLabel: '신고검토' },
+  { id: 'deletions', shortcut: '2', label: '삭제 이력 (90일)', compactLabel: '삭제이력' },
+  { id: 'direct-delete', shortcut: '3', label: '직접 삭제', compactLabel: '직접삭제' },
 ];
 
+const REVIEW_FIELDS: readonly ReviewFocus[] = ['outcome', 'reason', 'submit'];
+const DIRECT_FIELDS: readonly DirectFocus[] = ['kind', 'targetId', 'reason', 'submit'];
 const TARGET_KINDS: readonly ReportTargetKind[] = ['post', 'comment', 'guestbook', 'chat'];
 const CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]/gu;
 
-function resolvePalette(theme?: ThemePalette | ServiceTheme): ThemePalette {
-  if (!theme || typeof theme === 'string') {
-    return getThemePalette(theme ?? 'dark');
-  }
-  return theme;
+function resolveTokens(theme?: ThemePalette | ServiceTheme, provided?: SemanticTokens): SemanticTokens {
+  if (provided) return provided;
+  if (!theme) return resolveDesignTokens('dark');
+  if (typeof theme === 'string') return resolveDesignTokens(theme);
+  return resolveDesignTokens(theme.id);
 }
 
 function TargetIdInput({
   value,
   onChange,
   focused,
-  theme,
+  width,
+  compact = false,
+  tokens,
+  onFocus,
 }: {
   value: string;
   onChange: (next: string) => void;
   focused: boolean;
-  theme: ThemePalette;
+  width: number;
+  compact?: boolean;
+  tokens: SemanticTokens;
+  onFocus?: () => void;
 }) {
   usePaste(
     pasted => {
@@ -69,7 +107,7 @@ function TargetIdInput({
       if (!focused) return;
       for (const action of inputActions(input, key)) {
         if (action.kind === 'backspace' || action.kind === 'delete') {
-          onChange(value.slice(0, -1));
+          if (value.length > 0) onChange(dropLastGrapheme(value));
           return;
         }
         if (action.kind === 'text') {
@@ -81,19 +119,70 @@ function TargetIdInput({
     { isActive: focused },
   );
 
+  const innerCols = Math.max(8, width - 4);
+  const valueWidth = displayWidth(value);
+  const clippedValue =
+    valueWidth > innerCols - (focused ? 1 : 0)
+      ? sliceByWidth(
+          value,
+          Math.max(0, valueWidth - (innerCols - (focused ? 1 : 0))),
+          innerCols - (focused ? 1 : 0),
+        )
+      : value;
+
+  const renderInner = () => {
+    if (!value && !focused) {
+      return (
+        <Text color={tokens.ink.ink4} wrap="truncate-end">
+          {truncateByWidth('대상 콘텐츠 ID 입력', innerCols)}
+        </Text>
+      );
+    }
+    return (
+      <Box overflow="hidden">
+        <Text color={tokens.ink.ink1} wrap="truncate-end">
+          {clippedValue}
+        </Text>
+        {focused ? (
+          <Text inverse color={tokens.accent.primary}>
+            {' '}
+          </Text>
+        ) : null}
+      </Box>
+    );
+  };
+
+  if (compact) {
+    return (
+      <ClickableBox
+        onClick={onFocus}
+        flexDirection="row"
+        width={width}
+        backgroundColor={focused && !tokens.noColor ? tokens.surface.active : tokens.surface.card}
+        paddingX={1}
+        overflow="hidden"
+      >
+        <Text color={focused ? tokens.accent.primary : tokens.ink.ink4} bold={focused}>
+          {focused ? `${GLYPHS.accentBar} ` : '  '}
+        </Text>
+        {renderInner()}
+      </ClickableBox>
+    );
+  }
+
   return (
-    <Box
-      width={44}
+    <ClickableBox
+      onClick={onFocus}
+      width={width}
       borderStyle="round"
-      borderColor={focused ? theme.accent : theme.border}
-      borderBackgroundColor={theme.background}
+      borderColor={focused ? tokens.border.active : tokens.border.inactive}
+      borderBackgroundColor={tokens.surface.canvas}
+      backgroundColor={tokens.surface.canvas}
       paddingX={1}
+      overflow="hidden"
     >
-      <Text color={value ? theme.text : theme.muted}>
-        {value || '대상 콘텐츠 ID 입력'}
-        {focused ? '_' : ''}
-      </Text>
-    </Box>
+      {renderInner()}
+    </ClickableBox>
   );
 }
 
@@ -103,10 +192,12 @@ export function AdminPanelScreen({
   adminNickname,
   width = 100,
   height = 28,
+  active = true,
   theme,
+  tokens: providedTokens,
   onBack,
 }: AdminPanelScreenProps) {
-  const palette = resolvePalette(theme);
+  const t = useMemo(() => resolveTokens(theme, providedTokens), [theme, providedTokens]);
 
   const [tab, setTab] = useState<AdminTab>('reports');
   const [filter, setFilter] = useState<ReportFilter>('received');
@@ -119,13 +210,13 @@ export function AdminPanelScreen({
   const [reviewingReport, setReviewingReport] = useState<ContentReportRecord | null>(null);
   const [reviewOutcome, setReviewOutcome] = useState<ReportOutcome>('deleted');
   const [reviewReason, setReviewReason] = useState('');
-  const [reviewFocus, setReviewFocus] = useState<'outcome' | 'reason' | 'submit'>('outcome');
+  const [reviewFocus, setReviewFocus] = useState<ReviewFocus>('outcome');
 
   // Direct delete form state
   const [deleteKindIdx, setDeleteKindIdx] = useState(0);
   const [deleteTargetId, setDeleteTargetId] = useState('');
   const [deleteReason, setDeleteReason] = useState('');
-  const [directFocus, setDirectFocus] = useState<'kind' | 'targetId' | 'reason' | 'submit'>('kind');
+  const [directFocus, setDirectFocus] = useState<DirectFocus>('kind');
 
   const [confirmState, setConfirmState] = useState<{
     kind: 'review' | 'direct';
@@ -134,6 +225,10 @@ export function AdminPanelScreen({
 
   const [statusMessage, setStatusMessage] = useState('');
   const [errorMessage, setErrorMessage] = useState('');
+
+  const isCompact = height < 28;
+  const innerWidth = Math.max(24, width - 4);
+  const inputWidth = Math.max(24, Math.min(64, width - 12));
 
   const refreshReports = useCallback(() => {
     try {
@@ -164,6 +259,15 @@ export function AdminPanelScreen({
     if (tab === 'reports') refreshReports();
     if (tab === 'deletions') refreshDeletions();
   }, [tab, refreshReports, refreshDeletions]);
+
+  const selectTab = (next: AdminTab) => {
+    setReviewingReport(null);
+    setConfirmState(null);
+    setTab(next);
+    if (next === 'direct-delete') setDirectFocus('kind');
+    setErrorMessage('');
+    setStatusMessage('');
+  };
 
   const executeReview = () => {
     if (!reviewingReport) return;
@@ -211,6 +315,45 @@ export function AdminPanelScreen({
     }
   };
 
+  const submitReviewForm = () => {
+    if (!reviewingReport) return;
+    if (!reviewReason.trim()) {
+      setErrorMessage('처리 사유를 입력해 주세요.');
+      return;
+    }
+    if (reviewOutcome === 'deleted') {
+      setConfirmState({
+        kind: 'review',
+        message: `[${reviewingReport.targetKind}] ${reviewingReport.targetId} 콘텐츠를 삭제 처리할까요? (게시글 삭제 시 댓글도 함께 삭제됩니다)`,
+      });
+    } else {
+      executeReview();
+    }
+  };
+
+  const submitDirectDeleteForm = () => {
+    if (!deleteTargetId.trim() || !deleteReason.trim()) {
+      setErrorMessage('대상 ID와 삭제 사유를 모두 입력해 주세요.');
+      return;
+    }
+    setConfirmState({
+      kind: 'direct',
+      message: `[${TARGET_KINDS[deleteKindIdx]}] ${deleteTargetId} 콘텐츠를 관리자 권한으로 삭제할까요?`,
+    });
+  };
+
+  const openReportReview = (target: ContentReportRecord) => {
+    if (target.reviewState === 'reviewed') {
+      setStatusMessage('이미 검토 완료된 신고입니다.');
+      return;
+    }
+    setReviewingReport(target);
+    setReviewOutcome('deleted');
+    setReviewReason('');
+    setReviewFocus('outcome');
+    setErrorMessage('');
+  };
+
   useInput(
     (input, key) => {
       if (confirmState) return;
@@ -222,7 +365,11 @@ export function AdminPanelScreen({
           return;
         }
         if (key.tab) {
-          setReviewFocus(prev => (prev === 'outcome' ? 'reason' : prev === 'reason' ? 'submit' : 'outcome'));
+          const delta = key.shift ? -1 : 1;
+          setReviewFocus(prev => {
+            const idx = REVIEW_FIELDS.indexOf(prev);
+            return REVIEW_FIELDS[(idx + delta + REVIEW_FIELDS.length) % REVIEW_FIELDS.length]!;
+          });
           return;
         }
         if (reviewFocus === 'outcome' && (key.leftArrow || key.rightArrow || input === ' ')) {
@@ -230,34 +377,21 @@ export function AdminPanelScreen({
           return;
         }
         if ((reviewFocus === 'submit' && key.return) || (key.ctrl && input === 's')) {
-          if (!reviewReason.trim()) {
-            setErrorMessage('처리 사유를 입력해 주세요.');
-            return;
-          }
-          if (reviewOutcome === 'deleted') {
-            setConfirmState({
-              kind: 'review',
-              message: `[${reviewingReport.targetKind}] ${reviewingReport.targetId} 콘텐츠를 삭제 처리할까요? (게시글 삭제 시 댓글도 함께 삭제됩니다)`,
-            });
-          } else {
-            executeReview();
-          }
+          submitReviewForm();
         }
         return;
       }
 
       if (tab === 'direct-delete') {
         if (key.escape) {
-          setTab('reports');
-          setErrorMessage('');
+          selectTab('reports');
           return;
         }
         if (key.tab) {
+          const delta = key.shift ? -1 : 1;
           setDirectFocus(prev => {
-            if (prev === 'kind') return 'targetId';
-            if (prev === 'targetId') return 'reason';
-            if (prev === 'reason') return 'submit';
-            return 'kind';
+            const idx = DIRECT_FIELDS.indexOf(prev);
+            return DIRECT_FIELDS[(idx + delta + DIRECT_FIELDS.length) % DIRECT_FIELDS.length]!;
           });
           return;
         }
@@ -267,19 +401,12 @@ export function AdminPanelScreen({
           return;
         }
         if ((directFocus === 'submit' && key.return) || (key.ctrl && input === 's')) {
-          if (!deleteTargetId.trim() || !deleteReason.trim()) {
-            setErrorMessage('대상 ID와 삭제 사유를 모두 입력해 주세요.');
-            return;
-          }
-          setConfirmState({
-            kind: 'direct',
-            message: `[${TARGET_KINDS[deleteKindIdx]}] ${deleteTargetId} 콘텐츠를 관리자 권한으로 삭제할까요?`,
-          });
+          submitDirectDeleteForm();
           return;
         }
         if (directFocus === 'kind') {
-          if (input === '1') { setTab('reports'); return; }
-          if (input === '2') { setTab('deletions'); return; }
+          if (input === '1') { selectTab('reports'); return; }
+          if (input === '2') { selectTab('deletions'); return; }
         }
         return;
       }
@@ -288,9 +415,9 @@ export function AdminPanelScreen({
         onBack();
         return;
       }
-      if (input === '1') { setTab('reports'); setErrorMessage(''); return; }
-      if (input === '2') { setTab('deletions'); setErrorMessage(''); return; }
-      if (input === '3') { setTab('direct-delete'); setDirectFocus('kind'); setErrorMessage(''); return; }
+      if (input === '1') { selectTab('reports'); return; }
+      if (input === '2') { selectTab('deletions'); return; }
+      if (input === '3') { selectTab('direct-delete'); return; }
 
       if (tab === 'reports') {
         if (input === 'f') {
@@ -299,6 +426,7 @@ export function AdminPanelScreen({
         }
         if (input === 'r') {
           refreshReports();
+          setStatusMessage('신고 목록을 새로고침했어요.');
           return;
         }
         if (key.upArrow || input === 'k') {
@@ -310,20 +438,12 @@ export function AdminPanelScreen({
           return;
         }
         if (key.return && reports[reportIdx]) {
-          const target = reports[reportIdx]!;
-          if (target.reviewState === 'reviewed') {
-            setStatusMessage('이미 검토 완료된 신고입니다.');
-            return;
-          }
-          setReviewingReport(target);
-          setReviewOutcome('deleted');
-          setReviewReason('');
-          setReviewFocus('outcome');
-          setErrorMessage('');
+          openReportReview(reports[reportIdx]!);
         }
       } else if (tab === 'deletions') {
         if (input === 'r') {
           refreshDeletions();
+          setStatusMessage('삭제 이력을 새로고침했어요.');
           return;
         }
         if (key.upArrow || input === 'k') {
@@ -335,246 +455,407 @@ export function AdminPanelScreen({
         }
       }
     },
-    { isActive: !confirmState },
+    { isActive: active && !confirmState },
   );
 
   const selectedReport = reports[reportIdx] ?? null;
+  const hasBanner = Boolean(errorMessage || statusMessage);
+  const detailRows = selectedReport ? (selectedReport.resolutionReason ? 2 : 1) : 0;
+  const reportListRows = Math.max(3, height - 6 - detailRows - (hasBanner ? 1 : 0));
+  const reportWindow = computeScrollWindow(reports.length, reportIdx, reportListRows);
+  const visibleReports = reports.slice(reportWindow.start, reportWindow.end);
+
+  const deletionListRows = Math.max(3, height - 6 - (hasBanner ? 1 : 0));
+  const deletionWindow = computeScrollWindow(deletions.length, deletionIdx, deletionListRows);
+  const visibleDeletions = deletions.slice(deletionWindow.start, deletionWindow.end);
+
+  const escMeta = reviewingReport
+    ? 'Esc 목록으로'
+    : tab === 'direct-delete'
+      ? 'Esc 신고 목록'
+      : 'Esc 월드 복귀';
+
+  const footerHints: KeyHint[] = reviewingReport
+    ? [
+        { key: 'Tab/Shift+Tab', label: '항목 이동' },
+        { key: '←/→', label: '결정' },
+        { key: 'Ctrl+S', label: '검토 확정', onClick: submitReviewForm },
+        { key: 'Esc', label: '목록으로', onClick: () => setReviewingReport(null) },
+      ]
+    : tab === 'direct-delete'
+      ? [
+          { key: 'Tab/Shift+Tab', label: '항목 이동' },
+          { key: '←/→', label: '종류' },
+          { key: 'Ctrl+S', label: '삭제 실행', onClick: submitDirectDeleteForm },
+          { key: 'Esc', label: '신고 목록', onClick: () => selectTab('reports') },
+        ]
+      : tab === 'reports'
+        ? [
+            { key: '1-3', label: '탭' },
+            {
+              key: 'f',
+              label: '필터',
+              onClick: () =>
+                setFilter(prev =>
+                  prev === 'received' ? 'all' : prev === 'all' ? 'reviewed' : 'received',
+                ),
+            },
+            { key: 'r', label: '새로고침', onClick: refreshReports },
+            {
+              key: 'Enter',
+              label: '검토',
+              onClick: () => selectedReport && openReportReview(selectedReport),
+            },
+            { key: 'Esc', label: '월드 복귀', onClick: onBack },
+          ]
+        : [
+            { key: '1-3', label: '탭' },
+            { key: '↑/↓', label: '선택' },
+            { key: 'r', label: '새로고침', onClick: refreshDeletions },
+            { key: 'Esc', label: '월드 복귀', onClick: onBack },
+          ];
+
+  const filterLabel =
+    filter === 'received' ? '미검토' : filter === 'reviewed' ? '검토 완료' : '전체';
 
   return (
-    <Box
-      flexDirection="column"
+    <Panel
+      tokens={t}
+      variant="editorial"
+      title="관리자 패널"
+      subtitle={`@${adminNickname}`}
+      rightMeta={escMeta}
+      focused
       width={width}
       height={height}
-      backgroundColor={palette.background}
-      paddingX={2}
-      paddingY={1}
+      paddingX={1}
+      paddingY={0}
     >
-      <Text bold color={palette.accent}>
-        관리자 패널 (@{adminNickname})
-      </Text>
-
-      <Box gap={2} marginTop={1} marginBottom={1}>
-        {ADMIN_TABS.map(item => {
-          const selected = item.id === tab;
-          return (
-            <Text
-              key={item.id}
-              bold={selected}
-              color={selected ? palette.accent : palette.muted}
-              inverse={selected}
-            >
-              {` [${item.label}] `}
-            </Text>
-          );
-        })}
-      </Box>
+      <TabBar
+        tokens={t}
+        items={ADMIN_TABS}
+        activeId={tab}
+        focused={false}
+        compact={width < 88}
+        onSelect={id => selectTab(id as AdminTab)}
+      />
+      <Divider tokens={t} width={innerWidth} />
 
       {confirmState ? (
-        <ConfirmDialog
-          title="관리자 삭제 확인"
-          message={confirmState.message}
-          confirmLabel="삭제 실행"
-          cancelLabel="취소"
-          destructive
-          theme={palette}
-          onConfirm={() => {
-            if (confirmState.kind === 'review') executeReview();
-            else executeDirectDelete();
-          }}
-          onCancel={() => setConfirmState(null)}
-        />
+        <Box flexGrow={1} justifyContent="center" alignItems="center">
+          <ConfirmDialog
+            title="관리자 삭제 확인"
+            message={confirmState.message}
+            confirmLabel="삭제 실행"
+            cancelLabel="취소"
+            destructive
+            active={active}
+            width={Math.min(64, innerWidth)}
+            tokens={t}
+            onConfirm={() => {
+              if (confirmState.kind === 'review') executeReview();
+              else executeDirectDelete();
+            }}
+            onCancel={() => setConfirmState(null)}
+          />
+        </Box>
       ) : reviewingReport ? (
         <Box
           flexDirection="column"
-          borderStyle="round"
-          borderColor={palette.accent}
-          borderBackgroundColor={palette.background}
-          backgroundColor={palette.background}
-          paddingX={2}
-          paddingY={1}
-          gap={1}
           flexGrow={1}
+          paddingY={isCompact ? 0 : 1}
+          gap={isCompact ? 0 : 1}
+          overflow="hidden"
         >
-          <Text bold color={palette.accent}>
-            신고 검토 · [{reviewingReport.targetKind}] {reviewingReport.targetId}
-          </Text>
-          <Text color={palette.text}>신고 사유: {reviewingReport.reason}</Text>
-          <Box gap={2}>
-            <Text color={reviewFocus === 'outcome' ? palette.accent : palette.muted}>결정:</Text>
+          <SectionHeader
+            tokens={t}
+            title={`신고 검토 ${GLYPHS.dot} [${reviewingReport.targetKind}] ${reviewingReport.targetId}`}
+            meta="Esc 목록으로"
+          />
+          <KeyValueRow
+            tokens={t}
+            label="신고 사유"
+            value={reviewingReport.reason.replace(/\n/g, ' ')}
+            labelWidth={10}
+            maxWidth={innerWidth}
+            valueColor={t.ink.ink2}
+          />
+          <Box flexDirection="row" gap={1} overflow="hidden">
             <Text
-              bold={reviewOutcome === 'deleted'}
-              color={reviewOutcome === 'deleted' ? palette.error : palette.muted}
-              inverse={reviewFocus === 'outcome' && reviewOutcome === 'deleted'}
+              color={reviewFocus === 'outcome' ? t.accent.primary : t.ink.ink3}
+              bold={reviewFocus === 'outcome'}
             >
-              {' [삭제 (deleted)] '}
+              결정 (←/→):
             </Text>
-            <Text
-              bold={reviewOutcome === 'no_action'}
-              color={reviewOutcome === 'no_action' ? palette.success : palette.muted}
-              inverse={reviewFocus === 'outcome' && reviewOutcome === 'no_action'}
-            >
-              {' [조치 없음 (no_action)] '}
-            </Text>
+            <ActionButton
+              tokens={t}
+              shortcut={reviewOutcome === 'deleted' ? GLYPHS.selected : GLYPHS.unselected}
+              label="삭제 (deleted)"
+              active={reviewFocus === 'outcome' && reviewOutcome === 'deleted'}
+              tone="danger"
+              onClick={() => {
+                setReviewFocus('outcome');
+                setReviewOutcome('deleted');
+              }}
+            />
+            <ActionButton
+              tokens={t}
+              shortcut={reviewOutcome === 'no_action' ? GLYPHS.selected : GLYPHS.unselected}
+              label="조치 없음 (no_action)"
+              active={reviewFocus === 'outcome' && reviewOutcome === 'no_action'}
+              tone={reviewOutcome === 'no_action' ? 'accent' : 'default'}
+              onClick={() => {
+                setReviewFocus('outcome');
+                setReviewOutcome('no_action');
+              }}
+            />
           </Box>
           <Box flexDirection="column">
-            <Text color={reviewFocus === 'reason' ? palette.accent : palette.muted}>처리 사유 (필수)</Text>
+            <Text
+              color={reviewFocus === 'reason' ? t.accent.primary : t.ink.ink3}
+              bold={reviewFocus === 'reason'}
+            >
+              처리 사유 (필수)
+            </Text>
             <MultilineInput
               value={reviewReason}
               onChange={setReviewReason}
-              focused={reviewFocus === 'reason'}
+              focused={active && reviewFocus === 'reason'}
               maxLength={1000}
-              visibleLines={3}
-              width={64}
+              visibleLines={isCompact ? 2 : 3}
+              width={inputWidth}
               placeholder="신고 검토 결과 및 사유를 입력하세요"
-              theme={palette}
+              tokens={t}
+              onFocus={() => setReviewFocus('reason')}
+              onSaveShortcut={submitReviewForm}
             />
           </Box>
-          <Text
-            bold={reviewFocus === 'submit'}
-            color={reviewFocus === 'submit' ? palette.accent : palette.text}
-            inverse={reviewFocus === 'submit'}
-          >
-            {' [검토 확정 (Enter / Ctrl+S)] '}
-          </Text>
+          <Box marginTop={isCompact ? 1 : 0}>
+            <ActionButton
+              tokens={t}
+              shortcut="Enter / Ctrl+S"
+              label="검토 확정"
+              active={reviewFocus === 'submit'}
+              tone={reviewOutcome === 'deleted' ? 'danger' : 'accent'}
+              onClick={submitReviewForm}
+            />
+          </Box>
         </Box>
       ) : (
-        <Box
-          flexDirection="column"
-          borderStyle="round"
-          borderColor={palette.border}
-          borderBackgroundColor={palette.background}
-          backgroundColor={palette.background}
-          paddingX={2}
-          paddingY={1}
-          flexGrow={1}
-        >
+        <Box flexDirection="column" flexGrow={1} overflow="hidden">
           {tab === 'reports' && (
-            <Box flexDirection="column" gap={1}>
-              <Text color={palette.text} bold>
-                접수된 신고 목록 ({filter === 'received' ? '미검토' : filter === 'reviewed' ? '검토 완료' : '전체'} · {reports.length}건 · f 필터 · r 새로고침 · Enter 검토)
-              </Text>
+            <Box flexDirection="column" flexGrow={1} overflow="hidden">
+              <SectionHeader
+                tokens={t}
+                title={`접수된 신고 목록 (${filterLabel} · ${reports.length}건)`}
+                meta={
+                  reports.length > 0
+                    ? `${reportWindow.positionLabel} · f 필터 · Enter 검토`
+                    : 'f 필터 · r 새로고침'
+                }
+              />
               {reports.length === 0 ? (
-                <Text color={palette.muted}>표시할 신고가 없어요.</Text>
+                <EmptyState
+                  tokens={t}
+                  title="표시할 신고가 없어요."
+                  hint="f 키로 필터(미검토/전체/검토 완료)를 전환할 수 있습니다."
+                />
               ) : (
-                reports.slice(0, 8).map((r, idx) => {
-                  const selected = idx === reportIdx;
-                  const stateLabel = r.reviewState === 'received'
-                    ? '미검토'
-                    : r.outcome === 'deleted'
-                      ? '삭제됨'
-                      : '조치 없음';
-                  return (
-                    <Text
-                      key={r.id}
-                      color={selected ? palette.accent : palette.text}
-                      backgroundColor={selected ? palette.selected : undefined}
-                      wrap="truncate-end"
-                    >
-                      {selected ? '› ' : '  '}
-                      [{r.targetKind}] {r.targetId} · {stateLabel} · {r.reason}
-                    </Text>
-                  );
-                })
+                <ClickableBox
+                  flexDirection="column"
+                  flexGrow={1}
+                  overflow="hidden"
+                  onWheel={dir =>
+                    setReportIdx(prev => Math.max(0, Math.min(reports.length - 1, prev + dir)))
+                  }
+                >
+                  {visibleReports.map((r, idx) => {
+                    const actualIdx = reportWindow.start + idx;
+                    const stateLabel =
+                      r.reviewState === 'received'
+                        ? '미검토'
+                        : r.outcome === 'deleted'
+                          ? '삭제됨'
+                          : '조치 없음';
+                    return (
+                      <ListRow
+                        key={r.id}
+                        tokens={t}
+                        selected={actualIdx === reportIdx}
+                        primary={`[${r.targetKind}] ${r.targetId}`}
+                        secondary={r.reason.replace(/\n/g, ' ')}
+                        right={stateLabel}
+                        width={innerWidth}
+                        onClick={() => {
+                          if (actualIdx === reportIdx) openReportReview(r);
+                          else setReportIdx(actualIdx);
+                        }}
+                      />
+                    );
+                  })}
+                </ClickableBox>
               )}
-              {selectedReport && (
-                <Box marginTop={1} flexDirection="column">
-                  <Text color={palette.muted}>
-                    선택 ID: {selectedReport.id} · 접수: {selectedReport.createdAt}
-                  </Text>
-                  {selectedReport.resolutionReason && (
-                    <Text color={palette.muted}>처리 사유: {selectedReport.resolutionReason}</Text>
-                  )}
+              {selectedReport ? (
+                <Box flexDirection="column" overflow="hidden">
+                  <KeyValueRow
+                    tokens={t}
+                    label="선택 신고"
+                    value={`${selectedReport.id} ${GLYPHS.dot} 접수 ${selectedReport.createdAt.slice(0, 19)}`}
+                    labelWidth={10}
+                    maxWidth={innerWidth}
+                    valueColor={t.ink.ink3}
+                  />
+                  {selectedReport.resolutionReason ? (
+                    <KeyValueRow
+                      tokens={t}
+                      label="처리 사유"
+                      value={selectedReport.resolutionReason}
+                      labelWidth={10}
+                      maxWidth={innerWidth}
+                      valueColor={t.ink.ink3}
+                    />
+                  ) : null}
                 </Box>
-              )}
+              ) : null}
             </Box>
           )}
 
           {tab === 'deletions' && (
-            <Box flexDirection="column" gap={1}>
-              <Text color={palette.text} bold>
-                전체 삭제 이력 (90일 보존 · 원문 본문 미저장 · {deletions.length}건 · r 새로고침)
-              </Text>
+            <Box flexDirection="column" flexGrow={1} overflow="hidden">
+              <SectionHeader
+                tokens={t}
+                title={`전체 삭제 이력 (90일 보존 · 원문 미저장 · ${deletions.length}건)`}
+                meta={deletions.length > 0 ? `${deletionWindow.positionLabel} · r 새로고침` : 'r 새로고침'}
+              />
               {deletions.length === 0 ? (
-                <Text color={palette.muted}>보존 기간 내 삭제 이력이 없어요.</Text>
+                <EmptyState
+                  tokens={t}
+                  title="보존 기간 내 삭제 이력이 없어요."
+                  hint="관리자 삭제 또는 신고 삭제 처리 후 90일간 이력이 기록됩니다."
+                />
               ) : (
-                deletions.slice(0, 10).map((d, idx) => {
-                  const selected = idx === deletionIdx;
-                  return (
-                    <Text
-                      key={d.id}
-                      color={selected ? palette.accent : palette.text}
-                      backgroundColor={selected ? palette.selected : undefined}
-                      wrap="truncate-end"
-                    >
-                      {selected ? '› ' : '  '}
-                      [{d.targetKind}] {d.targetId} · {d.reason} · 처리자: {d.adminNickname ?? '탈퇴/미상'} · {d.deletedAt.slice(0, 10)}
-                    </Text>
-                  );
-                })
+                <ClickableBox
+                  flexDirection="column"
+                  flexGrow={1}
+                  overflow="hidden"
+                  onWheel={dir =>
+                    setDeletionIdx(prev => Math.max(0, Math.min(deletions.length - 1, prev + dir)))
+                  }
+                >
+                  {visibleDeletions.map((d, idx) => {
+                    const actualIdx = deletionWindow.start + idx;
+                    return (
+                      <ListRow
+                        key={d.id}
+                        tokens={t}
+                        selected={actualIdx === deletionIdx}
+                        primary={`[${d.targetKind}] ${d.targetId}`}
+                        secondary={d.reason.replace(/\n/g, ' ')}
+                        right={`${d.adminNickname ?? '탈퇴/미상'} · ${d.deletedAt.slice(0, 10)}`}
+                        width={innerWidth}
+                        onClick={() => setDeletionIdx(actualIdx)}
+                      />
+                    );
+                  })}
+                </ClickableBox>
               )}
             </Box>
           )}
 
           {tab === 'direct-delete' && (
-            <Box flexDirection="column" gap={1}>
-              <Text color={palette.text} bold>콘텐츠 직접 삭제</Text>
-              <Box gap={2}>
-                <Text color={directFocus === 'kind' ? palette.accent : palette.muted}>대상 종류 (←/→):</Text>
-                {TARGET_KINDS.map((k, idx) => (
-                  <Text
-                    key={k}
-                    bold={idx === deleteKindIdx}
-                    color={idx === deleteKindIdx ? palette.accent : palette.muted}
-                    inverse={directFocus === 'kind' && idx === deleteKindIdx}
-                  >
-                    {` [${k}] `}
-                  </Text>
-                ))}
+            <Box
+              flexDirection="column"
+              flexGrow={1}
+              paddingY={isCompact ? 0 : 1}
+              gap={isCompact ? 0 : 1}
+              overflow="hidden"
+            >
+              {!isCompact ? (
+                <StatusBadge tokens={t} tone="warning" label="콘텐츠 직접 삭제 (90일 삭제 이력 기록)" />
+              ) : null}
+              <Box flexDirection="row" gap={1} overflow="hidden">
+                <Text
+                  color={directFocus === 'kind' ? t.accent.primary : t.ink.ink3}
+                  bold={directFocus === 'kind'}
+                >
+                  대상 종류 (←/→):
+                </Text>
+                {TARGET_KINDS.map((k, idx) => {
+                  const chosen = idx === deleteKindIdx;
+                  return (
+                    <ActionButton
+                      key={k}
+                      tokens={t}
+                      shortcut={chosen ? GLYPHS.selected : GLYPHS.unselected}
+                      label={k}
+                      active={directFocus === 'kind' && chosen}
+                      tone={chosen ? 'accent' : 'default'}
+                      onClick={() => {
+                        setDirectFocus('kind');
+                        setDeleteKindIdx(idx);
+                      }}
+                    />
+                  );
+                })}
               </Box>
               <Box flexDirection="column">
-                <Text color={directFocus === 'targetId' ? palette.accent : palette.muted}>대상 ID</Text>
+                <Text
+                  color={directFocus === 'targetId' ? t.accent.primary : t.ink.ink3}
+                  bold={directFocus === 'targetId'}
+                >
+                  대상 ID
+                </Text>
                 <TargetIdInput
                   value={deleteTargetId}
                   onChange={setDeleteTargetId}
-                  focused={directFocus === 'targetId'}
-                  theme={palette}
+                  focused={active && directFocus === 'targetId'}
+                  width={inputWidth}
+                  compact={isCompact}
+                  tokens={t}
+                  onFocus={() => setDirectFocus('targetId')}
                 />
               </Box>
               <Box flexDirection="column">
-                <Text color={directFocus === 'reason' ? palette.accent : palette.muted}>삭제 사유 (필수)</Text>
+                <Text
+                  color={directFocus === 'reason' ? t.accent.primary : t.ink.ink3}
+                  bold={directFocus === 'reason'}
+                >
+                  삭제 사유 (필수)
+                </Text>
                 <MultilineInput
                   value={deleteReason}
                   onChange={setDeleteReason}
-                  focused={directFocus === 'reason'}
+                  focused={active && directFocus === 'reason'}
                   maxLength={1000}
-                  visibleLines={3}
-                  width={64}
+                  visibleLines={isCompact ? 2 : 3}
+                  width={inputWidth}
                   placeholder="삭제 사유를 입력하세요 (삭제 본문은 저장되지 않습니다)"
-                  theme={palette}
+                  tokens={t}
+                  onFocus={() => setDirectFocus('reason')}
+                  onSaveShortcut={submitDirectDeleteForm}
                 />
               </Box>
-              <Text
-                bold={directFocus === 'submit'}
-                color={directFocus === 'submit' ? palette.error : palette.text}
-                inverse={directFocus === 'submit'}
-              >
-                {' [관리자 삭제 실행 (Enter / Ctrl+S)] '}
-              </Text>
+              <Box marginTop={isCompact ? 1 : 0}>
+                <ActionButton
+                  tokens={t}
+                  shortcut="Enter / Ctrl+S"
+                  label="관리자 삭제 실행"
+                  active={directFocus === 'submit'}
+                  tone="danger"
+                  onClick={submitDirectDeleteForm}
+                />
+              </Box>
             </Box>
           )}
         </Box>
       )}
 
-      <Box flexDirection="column" marginTop={1}>
-        {errorMessage ? (
-          <Text color={palette.error}>{errorMessage}</Text>
-        ) : statusMessage ? (
-          <Text color={palette.success}>{statusMessage}</Text>
-        ) : null}
-        <Text color={palette.muted}>
-          1~3: 탭 전환 · ↑/↓: 선택 · Enter: 검토/실행 · Esc: 뒤로/월드 복귀
-        </Text>
-      </Box>
-    </Box>
+      {errorMessage ? (
+        <NoticeBanner tokens={t} tone="error" message={errorMessage} />
+      ) : statusMessage ? (
+        <NoticeBanner tokens={t} tone="success" message={statusMessage} />
+      ) : null}
+      <KeyHintBar tokens={t} hints={footerHints} maxWidth={innerWidth} />
+    </Panel>
   );
 }
