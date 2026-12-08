@@ -1,6 +1,7 @@
 import stringWidth from 'string-width';
 import type { ServiceTheme } from '../service/validation.js';
 import type { PublicPersonalSpaceItem } from '../core/profile-service.js';
+import { sanitizeDisplayText, splitGraphemes } from './design/tokens.js';
 
 export type PublicSpaceId =
   | 'space:lobby'
@@ -308,66 +309,509 @@ export function computeCameraViewport(
   };
 }
 
-function centerClip(text: string, innerCols: number): string {
-  const clean = text.replace(/[\r\n\t]/g, '');
-  const segs = Array.from(clean);
-  let fitted = '';
-  let w = 0;
-  for (const ch of segs) {
-    const cw = stringWidth(ch);
-    if (w + cw > innerCols) break;
-    fitted += ch;
-    w += cw;
-  }
-  const leftPad = Math.floor((innerCols - w) / 2);
-  const rightPad = innerCols - w - leftPad;
-  return `${' '.repeat(Math.max(0, leftPad))}${fitted}${' '.repeat(Math.max(0, rightPad))}`;
+function cleanInlineText(raw: string): string {
+  return sanitizeDisplayText(raw).replace(/[\r\n\t]/g, '');
 }
 
-function paintTextOnRow(
-  cells: string[],
+function fitTextWidth(text: string, maxCols: number): { text: string; width: number } {
+  const clean = cleanInlineText(text);
+  let fitted = '';
+  let w = 0;
+  for (const seg of splitGraphemes(clean)) {
+    const cw = stringWidth(seg);
+    if (cw <= 0) continue;
+    if (w + cw > maxCols) break;
+    fitted += seg;
+    w += cw;
+  }
+  return { text: fitted, width: w };
+}
+
+function centerClipParts(
+  text: string,
+  innerCols: number,
+): { leftPad: string; fitted: string; rightPad: string } {
+  const { text: fitted, width: w } = fitTextWidth(text, innerCols);
+  const leftPadLen = Math.max(0, Math.floor((innerCols - w) / 2));
+  const rightPadLen = Math.max(0, innerCols - w - leftPadLen);
+  return {
+    leftPad: ' '.repeat(leftPadLen),
+    fitted,
+    rightPad: ' '.repeat(rightPadLen),
+  };
+}
+
+function centerClip(text: string, innerCols: number): string {
+  const parts = centerClipParts(text, innerCols);
+  return `${parts.leftPad}${parts.fitted}${parts.rightPad}`;
+}
+
+export type AvatarFacing = 'up' | 'down' | 'left' | 'right';
+
+export type WorldCellKind =
+  | 'empty'
+  | 'ground'
+  | 'plaza'
+  | 'foliage'
+  | 'lamp'
+  | 'divider'
+  | 'shadow'
+  | 'roof'
+  | 'facade'
+  | 'sidewall'
+  | 'door'
+  | 'doorActive'
+  | 'remoteAvatar'
+  | 'remoteAway'
+  | 'player'
+  | 'label';
+
+export interface StyledSpan {
+  text: string;
+  kind: WorldCellKind;
+}
+
+export interface RenderedWorld25D {
+  lines: string[];
+  styledRows: StyledSpan[][];
+  width: number;
+  height: number;
+}
+
+export interface SpaceInteractionPrompt {
+  spaceId: string;
+  title: string;
+  subtitle: string;
+  occupancyLabel: string | null;
+  onDoor: boolean;
+  message: string;
+}
+
+interface WorldCell {
+  ch: string;
+  kind: WorldCellKind;
+}
+
+const FACING_GLYPHS: Record<AvatarFacing, string> = {
+  up: '▲',
+  down: '▼',
+  left: '◀',
+  right: '▶',
+};
+
+function clearTrailingContinuation(row: WorldCell[], index: number): void {
+  if (index < 0 || index >= row.length) return;
+  if (row[index]!.ch !== '') return;
+  let prev = index - 1;
+  while (prev >= 0 && row[prev]!.ch === '') {
+    row[prev] = { ch: ' ', kind: row[prev]!.kind };
+    prev -= 1;
+  }
+  if (prev >= 0) {
+    row[prev] = { ch: ' ', kind: row[prev]!.kind };
+  }
+  row[index] = { ch: ' ', kind: row[index]!.kind };
+}
+
+function clearOverwrittenTail(row: WorldCell[], afterEnd: number): void {
+  let idx = afterEnd;
+  while (idx < row.length && row[idx]!.ch === '') {
+    row[idx] = { ch: ' ', kind: row[idx]!.kind };
+    idx += 1;
+  }
+}
+
+function paintCellsOnRow(
+  row: WorldCell[],
   startCol: number,
   text: string,
   maxCols: number,
+  kind: WorldCellKind,
 ): void {
   if (startCol >= maxCols) return;
+  const clean = cleanInlineText(text);
   let col = startCol;
-  for (const ch of text) {
-    const cw = Math.max(1, stringWidth(ch));
+  for (const seg of splitGraphemes(clean)) {
+    const cw = stringWidth(seg);
+    if (cw <= 0) continue;
+    if (col + cw <= 0) {
+      col += cw;
+      continue;
+    }
     if (col < 0) {
+      // Wide grapheme straddles the left viewport boundary: fill visible portion with spaces
+      const visibleEnd = Math.min(maxCols, col + cw);
+      clearOverwrittenTail(row, visibleEnd);
+      for (let c = 0; c < visibleEnd; c += 1) {
+        row[c] = { ch: ' ', kind };
+      }
       col += cw;
       continue;
     }
     if (col + cw > maxCols) break;
-    // Clear any overwritten wide-char trailing marker
-    if (cells[col] === '') {
-      let prev = col - 1;
-      while (prev >= 0 && cells[prev] === '') prev -= 1;
-      if (prev >= 0) cells[prev] = ' ';
-    }
-    cells[col] = ch;
+
+    clearTrailingContinuation(row, col);
+    clearOverwrittenTail(row, col + cw);
+
+    row[col] = { ch: seg, kind };
     for (let k = 1; k < cw; k += 1) {
-      cells[col + k] = '';
+      row[col + k] = { ch: '', kind };
     }
     col += cw;
   }
 }
 
-function rowCellsToString(cells: string[], maxCols: number): string {
-  let out = '';
+function rowToLineAndSpans(row: WorldCell[], maxCols: number): { line: string; spans: StyledSpan[] } {
+  let line = '';
   let width = 0;
-  for (let i = 0; i < cells.length && width < maxCols; i += 1) {
-    const ch = cells[i]!;
-    if (ch === '') continue;
-    const cw = Math.max(1, stringWidth(ch));
+  const spans: StyledSpan[] = [];
+
+  const pushSpan = (text: string, kind: WorldCellKind) => {
+    if (!text) return;
+    const prev = spans[spans.length - 1];
+    if (prev && prev.kind === kind) {
+      prev.text += text;
+    } else {
+      spans.push({ text, kind });
+    }
+  };
+
+  for (let i = 0; i < row.length && width < maxCols; i += 1) {
+    const cell = row[i]!;
+    if (cell.ch === '') continue;
+    const cw = Math.max(1, stringWidth(cell.ch));
     if (width + cw > maxCols) break;
-    out += ch;
+    line += cell.ch;
+    pushSpan(cell.ch, cell.kind);
     width += cw;
   }
+
   if (width < maxCols) {
-    out += ' '.repeat(maxCols - width);
+    const pad = ' '.repeat(maxCols - width);
+    line += pad;
+    pushSpan(pad, 'empty');
   }
-  return out;
+
+  return { line, spans };
+}
+
+function formatOccupancyLabel(rawCount: string | number | undefined): string | null {
+  if (rawCount === undefined || rawCount === null) return null;
+  const trimmed = cleanInlineText(String(rawCount)).trim();
+  if (!trimmed) return null;
+  return /^\d+$/.test(trimmed) ? `현재 ${trimmed}명` : trimmed;
+}
+
+function formatFacadeOccupancy(rawCount: string | number | undefined): string | null {
+  if (rawCount === undefined || rawCount === null) return null;
+  const trimmed = cleanInlineText(String(rawCount)).trim();
+  if (!trimmed) return null;
+  return /^\d+$/.test(trimmed) ? `● ${trimmed}명` : trimmed;
+}
+
+export function getNearbySpacePrompt(
+  map: WorldMapModel,
+  x: number,
+  y: number,
+  counts?: WorldCounts,
+): SpaceInteractionPrompt | null {
+  const match = getAdjacentSpace(map, x, y);
+  if (!match) return null;
+
+  const occupancyLabel = formatOccupancyLabel(counts?.bySpaceId?.[match.space.id]);
+  const parts = [`Enter로 ${match.space.title} 입장`, match.space.subtitle];
+  if (occupancyLabel) {
+    parts.push(occupancyLabel);
+  }
+
+  return {
+    spaceId: match.space.id,
+    title: match.space.title,
+    subtitle: match.space.subtitle,
+    occupancyLabel,
+    onDoor: match.onDoor,
+    message: parts.join(' · '),
+  };
+}
+
+interface PropPlacement {
+  x: number;
+  y: number;
+  ch: string;
+  kind: 'foliage' | 'lamp';
+}
+
+function collectEnvironmentalProps(map: WorldMapModel): PropPlacement[] {
+  const props: PropPlacement[] = [];
+  const gapCols: number[] = [];
+  for (let col = 0; col < map.width - 1; col += COL_STRIDE) {
+    gapCols.push(col);
+  }
+
+  const pushSafe = (x: number, y: number, ch: string, kind: 'foliage' | 'lamp') => {
+    if (x < 0 || x >= map.width || y < 0 || y >= map.height) return;
+    if (isBlocked(map, x, y)) return;
+    if (map.doors.has(tileKey(x, y))) return;
+    if (x === map.defaultSpawn.x && y === map.defaultSpawn.y) return;
+    props.push({ x, y, ch, kind });
+  };
+
+  // Public district foliage & promenade lamps
+  const plazaY = PUBLIC_Y + BUILDING_HEIGHT + 1;
+  pushSafe(1, plazaY, '✦', 'lamp');
+  gapCols.forEach((col, idx) => {
+    pushSafe(col, PUBLIC_Y + (idx % 2 === 0 ? 2 : 1), idx % 2 === 0 ? '♣' : '♠', 'foliage');
+    if (col > 0) {
+      pushSafe(col, plazaY, '✦', 'lamp');
+    }
+    if (col > 0 && idx % 2 === 1) {
+      pushSafe(col, plazaY + 2, '╤', 'lamp');
+    }
+  });
+  pushSafe(map.width - 2, PUBLIC_Y + 2, '♣', 'foliage');
+  pushSafe(map.width - 2, plazaY, '✦', 'lamp');
+
+  // Personal district foliage & walkway lamps
+  const personalSpaces = map.spaces.filter(s => s.kind === 'personal');
+  const maxPersonalRow =
+    personalSpaces.length > 0
+      ? Math.max(0, ...personalSpaces.map(s => Math.floor((s.y - PERSONAL_START_Y) / PERSONAL_ROW_STRIDE)))
+      : 0;
+
+  for (let r = 0; r <= maxPersonalRow; r += 1) {
+    const rowY = PERSONAL_START_Y + r * PERSONAL_ROW_STRIDE;
+    const walkY = rowY + BUILDING_HEIGHT + 1;
+    gapCols.forEach((col, idx) => {
+      if ((idx + r) % 2 === 0 || col === 0) {
+        pushSafe(col, rowY + 2, (idx + r) % 4 === 0 ? '♣' : '♠', 'foliage');
+      }
+      if (col > 0 && (idx + r) % 2 === 1) {
+        pushSafe(col, walkY, '✦', 'lamp');
+      }
+    });
+  }
+
+  return props;
+}
+
+type DrawEntity =
+  | { kind: 'building'; baselineY: number; order: 0; space: WorldSpaceNode }
+  | { kind: 'prop'; baselineY: number; order: 1; prop: PropPlacement }
+  | { kind: 'remote'; baselineY: number; order: 2; avatar: RemoteAvatar }
+  | { kind: 'player'; baselineY: number; order: 3 };
+
+export function renderWorldMap25D(
+  map: WorldMapModel,
+  params: {
+    playerX: number;
+    playerY: number;
+    playerNickname: string;
+    playerFacing?: AvatarFacing;
+    remoteAvatars?: readonly RemoteAvatar[];
+    camera: CameraViewport;
+    counts?: WorldCounts;
+    adjacentSpaceId?: string | null;
+  },
+): RenderedWorld25D {
+  const {
+    camera,
+    playerX,
+    playerY,
+    playerNickname,
+    playerFacing = 'down',
+    remoteAvatars = [],
+    counts,
+    adjacentSpaceId,
+  } = params;
+
+  const width = Math.max(1, Math.floor(camera.width));
+  const height = Math.max(1, Math.floor(camera.height));
+
+  const rows: WorldCell[][] = Array.from({ length: height }, () =>
+    Array.from({ length: width }, () => ({ ch: ' ', kind: 'empty' as WorldCellKind })),
+  );
+
+  const paint = (worldX: number, worldY: number, text: string, kind: WorldCellKind) => {
+    const vy = worldY - camera.y;
+    if (vy < 0 || vy >= height) return;
+    const vx = worldX - camera.x;
+    paintCellsOnRow(rows[vy]!, vx, text, width, kind);
+  };
+
+  const resolvedAdjacentId =
+    adjacentSpaceId !== undefined
+      ? adjacentSpaceId
+      : (getAdjacentSpace(map, playerX, playerY)?.space.id ?? null);
+
+  // Layer 1: Ground plane (plaza stone paving, sparse courtyard flecks, district divider, ground shadows, door mats)
+  const plazaY = PUBLIC_Y + BUILDING_HEIGHT + 1;
+  for (let x = 1; x < map.width - 1; x += 1) {
+    if (x % 4 === 0) {
+      paint(x, plazaY, '▫', 'plaza');
+    } else if (x % 2 === 0) {
+      paint(x, plazaY, '·', 'plaza');
+    }
+  }
+
+  // Sparse ground texture dots along southern public plaza edge
+  for (let x = 5; x < map.width - 2; x += 8) {
+    paint(x, plazaY + 2, '·', 'ground');
+  }
+
+  // Personal district walkways
+  const personalSpaces = map.spaces.filter(s => s.kind === 'personal');
+  const maxPersonalRow =
+    personalSpaces.length > 0
+      ? Math.max(0, ...personalSpaces.map(s => Math.floor((s.y - PERSONAL_START_Y) / PERSONAL_ROW_STRIDE)))
+      : 0;
+  for (let r = 0; r <= maxPersonalRow; r += 1) {
+    const walkY = PERSONAL_START_Y + r * PERSONAL_ROW_STRIDE + BUILDING_HEIGHT + 1;
+    if (walkY >= map.height) continue;
+    for (let x = 1; x < map.width - 1; x += 1) {
+      if (x % 4 === 0) {
+        paint(x, walkY, '▫', 'plaza');
+      } else if (x % 2 === 0) {
+        paint(x, walkY, '·', 'plaza');
+      }
+    }
+  }
+
+  // District divider & signpost
+  const dividerY = PERSONAL_START_Y - 2;
+  for (let x = 2; x < map.width - 2; x += 2) {
+    paint(x, dividerY, '─', 'divider');
+  }
+  paint(Math.max(4, Math.floor(map.width / 2) - 11), dividerY, ' ◈ 개인 터미널 구역 ◈ ', 'label');
+
+  // Building ground drop shadows + entrance portals on the ground layer so walking avatars stand over them
+  for (const space of map.spaces) {
+    for (let sy = space.y + 1; sy < space.y + space.height; sy += 1) {
+      paint(space.x + space.width + 1, sy, '░', 'shadow');
+    }
+    paint(space.x + 1, space.doorY, '░'.repeat(space.width + 1), 'shadow');
+
+    const isActiveDoor = resolvedAdjacentId === space.id;
+    if (isActiveDoor) {
+      paint(space.doorX - 2, space.doorY, '◈[문]◈', 'doorActive');
+    } else {
+      paint(space.doorX - 1, space.doorY, '[문]', 'door');
+    }
+  }
+
+  // Layer 2: Y-Depth sorted entities (buildings, environmental props, remote avatars, local player)
+  const entities: DrawEntity[] = [];
+  for (const space of map.spaces) {
+    entities.push({
+      kind: 'building',
+      baselineY: space.y + space.height - 1,
+      order: 0,
+      space,
+    });
+  }
+  for (const prop of collectEnvironmentalProps(map)) {
+    entities.push({
+      kind: 'prop',
+      baselineY: prop.y,
+      order: 1,
+      prop,
+    });
+  }
+  for (const avatar of remoteAvatars) {
+    entities.push({
+      kind: 'remote',
+      baselineY: avatar.y,
+      order: 2,
+      avatar,
+    });
+  }
+  entities.push({
+    kind: 'player',
+    baselineY: playerY,
+    order: 3,
+  });
+
+  entities.sort((a, b) => (a.baselineY !== b.baselineY ? a.baselineY - b.baselineY : a.order - b.order));
+
+  const safePlayerNick = cleanInlineText(playerNickname);
+  const playerMarker = `★ @${safePlayerNick} ${FACING_GLYPHS[playerFacing]}`;
+
+  for (const entity of entities) {
+    if (entity.kind === 'building') {
+      const { space } = entity;
+      const inner = space.width - 2;
+      const isPublic = space.kind === 'public';
+      const roofCap = isPublic ? `╱${'▀'.repeat(inner)}╲` : `╱${'─'.repeat(inner)}╲`;
+      const cornice = isPublic ? `╔${'═'.repeat(inner)}╗` : `┌${'─'.repeat(inner)}┐`;
+      const wall = isPublic ? '║' : '│';
+      const bottomLeft = isPublic ? '╚' : '└';
+      const bottomBar = isPublic ? '═' : '─';
+      const bottomRight = isPublic ? '╝' : '┘';
+      const doorPivot = isPublic ? '╤' : '┬';
+
+      const facadeBadge = formatFacadeOccupancy(counts?.bySpaceId?.[space.id]);
+      const line2Text = facadeBadge ?? space.subtitle;
+      const labelParts = centerClipParts(space.label, inner);
+
+      const leftWidth = 6;
+      const rightWidth = inner - leftWidth - 1;
+      const bottomRow = `${bottomLeft}${bottomBar.repeat(leftWidth)}${doorPivot}${bottomBar.repeat(rightWidth)}${bottomRight}`;
+
+      // Beveled oblique roof cap (1 row north, shifted +1 col right)
+      paint(space.x + 1, space.y - 1, roofCap, 'roof');
+
+      // Top cornice + upper 3D sidewall
+      paint(space.x, space.y, cornice, 'roof');
+      paint(space.x + space.width, space.y, '▓', 'sidewall');
+
+      // Facade row 1: space label + upper 3D sidewall
+      paint(space.x, space.y + 1, wall, 'facade');
+      paint(space.x + 1, space.y + 1, labelParts.leftPad, 'facade');
+      const labelStartX = space.x + 1 + stringWidth(labelParts.leftPad);
+      paint(labelStartX, space.y + 1, labelParts.fitted, 'label');
+      paint(labelStartX + stringWidth(labelParts.fitted), space.y + 1, labelParts.rightPad, 'facade');
+      paint(space.x + space.width - 1, space.y + 1, wall, 'facade');
+      paint(space.x + space.width, space.y + 1, '▓', 'sidewall');
+
+      // Facade row 2: live occupancy count or subtitle + lower 3D sidewall
+      paint(space.x, space.y + 2, `${wall}${centerClip(line2Text, inner)}${wall}`, 'facade');
+      paint(space.x + space.width, space.y + 2, '▒', 'sidewall');
+
+      // Base wall + door pivot + lower 3D sidewall
+      paint(space.x, space.y + 3, bottomRow, 'facade');
+      paint(space.x + space.width, space.y + 3, '▒', 'sidewall');
+    } else if (entity.kind === 'prop') {
+      paint(entity.prop.x, entity.prop.y, entity.prop.ch, entity.prop.kind);
+    } else if (entity.kind === 'remote') {
+      const { avatar } = entity;
+      const isAway = avatar.away || avatar.spaceId === 'space:living';
+      const badge = isAway ? ' [자리비움]' : '';
+      const safeNick = cleanInlineText(avatar.nickname);
+      const marker = `● @${safeNick}${badge}`;
+      paint(avatar.x, avatar.y, marker, isAway ? 'remoteAway' : 'remoteAvatar');
+    } else {
+      paint(playerX, playerY, playerMarker, 'player');
+    }
+  }
+
+  // If the player is occluded behind a building's roof or sidewall, keep a clear ★ silhouette visible
+  const playerVy = playerY - camera.y;
+  const playerVx = playerX - camera.x;
+  if (playerVy >= 0 && playerVy < height && playerVx >= 0 && playerVx < width) {
+    const cellKind = rows[playerVy]![playerVx]!.kind;
+    if (cellKind === 'roof' || cellKind === 'facade' || cellKind === 'sidewall') {
+      paint(playerX, playerY, '★', 'player');
+    }
+  }
+
+  const lines: string[] = [];
+  const styledRows: StyledSpan[][] = [];
+  for (const row of rows) {
+    const converted = rowToLineAndSpans(row, width);
+    lines.push(converted.line);
+    styledRows.push(converted.spans);
+  }
+
+  return { lines, styledRows, width, height };
 }
 
 export function renderWorldMapLines(
@@ -376,67 +820,12 @@ export function renderWorldMapLines(
     playerX: number;
     playerY: number;
     playerNickname: string;
+    playerFacing?: AvatarFacing;
     remoteAvatars?: readonly RemoteAvatar[];
     camera: CameraViewport;
     counts?: WorldCounts;
+    adjacentSpaceId?: string | null;
   },
 ): string[] {
-  const { camera, playerX, playerY, playerNickname, remoteAvatars = [], counts } = params;
-  const rows: string[][] = Array.from({ length: camera.height }, () =>
-    Array.from({ length: camera.width }, () => ' '),
-  );
-
-  const paint = (worldX: number, worldY: number, text: string) => {
-    const vy = worldY - camera.y;
-    if (vy < 0 || vy >= camera.height) return;
-    const vx = worldX - camera.x;
-    paintTextOnRow(rows[vy]!, vx, text, camera.width);
-  };
-
-  // Walkway & district separator (non-blocking visual guides)
-  const plazaY = PUBLIC_Y + BUILDING_HEIGHT + 1;
-  for (let x = 0; x < map.width; x += 1) {
-    if (x % 2 === 0) paint(x, plazaY, '·');
-  }
-  const dividerY = PERSONAL_START_Y - 2;
-  for (let x = 2; x < map.width - 2; x += 2) {
-    paint(x, dividerY, '─');
-  }
-  paint(Math.max(4, Math.floor(map.width / 2) - 10), dividerY, ' 개인 터미널 구역 ');
-
-  // Draw buildings with 2.5D roof/wall + right/bottom depth shadow
-  for (const space of map.spaces) {
-    const inner = space.width - 2;
-    const topBar = space.kind === 'public' ? `╔${'═'.repeat(inner)}╗` : `┌${'─'.repeat(inner)}┐`;
-    const wall = space.kind === 'public' ? '║' : '│';
-    const bottomLeft = space.kind === 'public' ? '╚' : '└';
-    const bottomBar = space.kind === 'public' ? '═' : '─';
-    const bottomRight = space.kind === 'public' ? '╝' : '┘';
-    const doorPivot = space.kind === 'public' ? '╤' : '┬';
-
-    const countOverride = counts?.bySpaceId?.[space.id];
-    const line2Text = countOverride !== undefined ? String(countOverride) : space.subtitle;
-
-    const leftWidth = 6;
-    const rightWidth = inner - leftWidth - 1;
-    const bottomRow = `${bottomLeft}${bottomBar.repeat(leftWidth)}${doorPivot}${bottomBar.repeat(rightWidth)}${bottomRight}`;
-
-    paint(space.x, space.y, topBar);
-    paint(space.x, space.y + 1, `${wall}${centerClip(space.label, inner)}${wall}░`);
-    paint(space.x, space.y + 2, `${wall}${centerClip(line2Text, inner)}${wall}░`);
-    paint(space.x, space.y + 3, `${bottomRow}░`);
-    paint(space.doorX - 1, space.doorY, '[문]');
-  }
-
-  // Draw remote online avatars
-  for (const avatar of remoteAvatars) {
-    const badge = avatar.away || avatar.spaceId === 'space:living' ? ' [자리비움]' : '';
-    const marker = `● @${avatar.nickname}${badge}`;
-    paint(avatar.x, avatar.y, marker);
-  }
-
-  // Draw local player avatar on top
-  paint(playerX, playerY, `★ @${playerNickname}`);
-
-  return rows.map(row => rowCellsToString(row, camera.width));
+  return renderWorldMap25D(map, params).lines;
 }
