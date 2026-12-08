@@ -148,6 +148,26 @@ export interface ExplainIssueResult {
   statusNotice: string | null;
 }
 
+export interface ObserveTrackedReposOptions {
+  repoLimit?: number;
+  issueLimit?: number;
+  includeIssues?: boolean;
+  language?: string;
+  topic?: string;
+  query?: string;
+}
+
+export interface ObserveTrackedReposResult {
+  observedAt: string;
+  observedRepos: number;
+  observedIssues: number;
+  recordedObservations: number;
+  dataOrigin: DataOrigin;
+  stale: boolean;
+  fallbackErrorCode: ServiceErrorCode | null;
+  rateLimited: boolean;
+}
+
 export interface DiscoveryServiceOptions {
   githubClient?: GitHubClient;
   explainer?: IssueExplainer;
@@ -984,6 +1004,125 @@ export class DiscoveryService {
       fallbackErrorCode: detail.fallbackErrorCode,
       statusNotice: detail.statusNotice,
     };
+  }
+
+  /**
+   * Periodically observes public GitHub popular repos and open contribution issues
+   * using unauthenticated REST (ETag 304, singleflight, 403/429 cooldown) and
+   * records live star counts into `repo_star_observations` for 7-day trend tracking.
+   */
+  async observeTrackedRepos(
+    options: ObserveTrackedReposOptions = {},
+  ): Promise<ObserveTrackedReposResult> {
+    const repoLimit = Math.min(50, Math.max(1, options.repoLimit ?? 15));
+    const issueLimit = Math.min(50, Math.max(1, options.issueLimit ?? 15));
+    const includeIssues = options.includeIssues ?? true;
+    const dedupKey = JSON.stringify({
+      kind: 'observe',
+      repoLimit,
+      issueLimit,
+      includeIssues,
+      language: options.language?.trim().toLowerCase() ?? '',
+      topic: options.topic?.trim().toLowerCase() ?? '',
+      query: options.query?.trim().toLowerCase() ?? '',
+    });
+
+    return this.deduplicateOperation(dedupKey, async () => {
+      let observedAt = this.clock.now().toISOString();
+      let observedRepos = 0;
+      let observedIssues = 0;
+      let dataOrigin: DataOrigin = 'live_github';
+      let stale = false;
+      let fallbackErrorCode: ServiceErrorCode | null = null;
+      let popularLiveSucceeded = false;
+      const reposToObserve = new Map<string, number>();
+
+      try {
+        const popularRes = await this.listPopularRepos({
+          language: options.language,
+          topic: options.topic,
+          query: options.query,
+          limit: repoLimit,
+          forceRefresh: true,
+        });
+        dataOrigin = popularRes.dataOrigin;
+        if (popularRes.stale) {
+          stale = true;
+          fallbackErrorCode = popularRes.fallbackErrorCode;
+        } else {
+          popularLiveSucceeded = true;
+          observedAt = popularRes.checkedAt;
+          observedRepos = popularRes.items.length;
+          for (const repo of popularRes.items) {
+            if (repo.dataOrigin === 'live_github' && repo.starsCount !== null) {
+              reposToObserve.set(repo.fullName, repo.starsCount);
+            }
+          }
+        }
+      } catch (err) {
+        const serviceErr = this.asExternalOrRateLimitError(err);
+        stale = true;
+        fallbackErrorCode = serviceErr.code;
+      }
+
+      if (fallbackErrorCode !== 'RATE_LIMITED' && includeIssues) {
+        try {
+          const issuesRes = await this.searchContributionIssues({
+            language: options.language,
+            topic: options.topic,
+            query: options.query,
+            limit: issueLimit,
+            forceRefresh: true,
+          });
+          if (issuesRes.stale) {
+            stale = true;
+            if (issuesRes.fallbackErrorCode === 'RATE_LIMITED' || !fallbackErrorCode) {
+              fallbackErrorCode = issuesRes.fallbackErrorCode;
+            }
+          } else {
+            if (!popularLiveSucceeded) {
+              observedAt = issuesRes.checkedAt;
+              dataOrigin = issuesRes.dataOrigin;
+            }
+            observedIssues = issuesRes.items.length;
+            for (const issue of issuesRes.items) {
+              if (
+                issue.repo.dataOrigin === 'live_github' &&
+                issue.repo.starsCount !== null &&
+                !reposToObserve.has(issue.repo.fullName)
+              ) {
+                reposToObserve.set(issue.repo.fullName, issue.repo.starsCount);
+              }
+            }
+          }
+        } catch (err) {
+          const serviceErr = this.asExternalOrRateLimitError(err);
+          stale = true;
+          if (serviceErr.code === 'RATE_LIMITED' || !fallbackErrorCode) {
+            fallbackErrorCode = serviceErr.code;
+          }
+        }
+      }
+
+      if (reposToObserve.size > 0) {
+        this.db.transaction(() => {
+          for (const [fullName, starsCount] of reposToObserve) {
+            this.recordStarObservation(fullName, observedAt, starsCount);
+          }
+        });
+      }
+
+      return {
+        observedAt,
+        observedRepos,
+        observedIssues,
+        recordedObservations: reposToObserve.size,
+        dataOrigin,
+        stale,
+        fallbackErrorCode,
+        rateLimited: fallbackErrorCode === 'RATE_LIMITED',
+      };
+    });
   }
 
   private buildIssueStateNotice(state: ExternalIssueState): string | null {

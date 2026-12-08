@@ -23,8 +23,18 @@ import { ProfileService } from './core/profile-service.js';
 import { RealtimeHub } from './core/realtime-hub.js';
 import { RecruitmentService } from './core/recruitment-service.js';
 import { RetentionService } from './core/retention-service.js';
+import {
+  WorldScheduler,
+  type ScheduledJobName,
+  type WorldSchedulerOptions,
+} from './core/scheduler-service.js';
 import { startMcpHttpServer, type RunningMcpHttpServer } from './mcp/http-server.js';
-import { startSshServer, type RunningSshServer, type SshServerOptions } from './ssh/ssh-server.js';
+import {
+  startSshServer,
+  type RunningSshServer,
+  type SshRejectionEvent,
+  type SshServerOptions,
+} from './ssh/ssh-server.js';
 import { WorldDatabase } from './store/sqlite/database.js';
 
 export interface WorldServerServices {
@@ -55,7 +65,15 @@ export interface WorldServerOptions {
   enableSsh?: boolean;
   sshHost?: string;
   sshPort?: number;
+  sshMaxConcurrentSessions?: number;
+  sshMaxSessionsPerIp?: number;
+  sshConnectionRateLimitPerMinute?: number;
+  onSshConnectionRejected?: (event: SshRejectionEvent) => void;
   mouse?: boolean;
+  enableScheduler?: boolean;
+  schedulerOptions?: Partial<
+    Omit<WorldSchedulerOptions, 'retentionService' | 'discoveryService' | 'clock' | 'backupDir'>
+  > & { backupDir?: string };
   enableBridge?: boolean;
   bridgeHost?: string;
   bridgePort?: number;
@@ -107,6 +125,7 @@ export class WorldServer {
   private sshServer: RunningSshServer | null = null;
   private bridgeServer: RunningHttpBridge | null = null;
   private mcpHttpServer: RunningMcpHttpServer | null = null;
+  private worldScheduler: WorldScheduler | null = null;
   private started = false;
   private stopPromise: Promise<void> | null = null;
   private signalCleanup: (() => void) | null = null;
@@ -250,6 +269,10 @@ export class WorldServer {
     return this.mcpHttpServer;
   }
 
+  get scheduler(): WorldScheduler | null {
+    return this.worldScheduler;
+  }
+
   async start(): Promise<void> {
     if (this.started) return;
     this.started = true;
@@ -280,6 +303,11 @@ export class WorldServer {
           },
           renderSession: this.options.renderSshSession,
           onSessionError: this.options.onSessionError,
+          maxConcurrentSessions: this.options.sshMaxConcurrentSessions,
+          maxSessionsPerIp: this.options.sshMaxSessionsPerIp,
+          connectionRateLimitPerMinute: this.options.sshConnectionRateLimitPerMinute,
+          clock: this.clock,
+          onConnectionRejected: this.options.onSshConnectionRejected,
         });
       }
 
@@ -321,6 +349,22 @@ export class WorldServer {
         });
       }
 
+      if (this.options.enableScheduler !== false) {
+        const backupDir = this.options.schedulerOptions?.backupDir ?? join(this.dataDir, 'backups');
+        this.worldScheduler = new WorldScheduler({
+          retentionService: this.retentionService,
+          discoveryService: this.discoveryService,
+          backupDir,
+          clock: this.clock,
+          ...this.options.schedulerOptions,
+          onError: (jobName: ScheduledJobName, error: unknown) => {
+            this.options.schedulerOptions?.onError?.(jobName, error);
+            this.options.onError?.(error);
+          },
+        });
+        this.worldScheduler.start();
+      }
+
       if (this.options.installSignalHandlers) {
         const onSignal = () => {
           void this.stop();
@@ -343,6 +387,15 @@ export class WorldServer {
     this.stopPromise = (async () => {
       this.signalCleanup?.();
       this.signalCleanup = null;
+
+      if (this.worldScheduler) {
+        try {
+          await this.worldScheduler.stop();
+        } catch (error) {
+          this.options.onError?.(error);
+        }
+        this.worldScheduler = null;
+      }
 
       try {
         this.focusService.closeAllActiveFocusForShutdown();

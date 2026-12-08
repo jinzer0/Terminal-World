@@ -1,0 +1,16 @@
+[Unit]
+Description=Terminal-World Server (SSH TUI & Local Bridge)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=__TW_APP_DIR__
+ExecStart="__TW_NODE_BIN__" "__TW_APP_DIR__/dist/cli.js" serve --data-dir "__TW_DATA_DIR__" --ssh-host __TW_SSH_HOST__ --ssh-port __TW_SSH_PORT__ --bridge-host __TW_BRIDGE_HOST__ --bridge-port __TW_BRIDGE_PORT__
+Restart=always
+RestartSec=3
+Environment=NODE_ENV=production
+NoNewPrivileges=true
+
+[Install]
+WantedBy=default.target
