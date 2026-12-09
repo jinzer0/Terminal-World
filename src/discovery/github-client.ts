@@ -26,6 +26,7 @@ export interface GitHubIssueItem {
   issueNumber: number;
   title: string;
   bodyExcerpt: string;
+  bodyMarkdown?: string;
   labels: string[];
   sourceUrl: string;
   sourceState: 'open' | 'closed';
@@ -34,6 +35,35 @@ export interface GitHubIssueItem {
   recentActivityAt: string | null;
   isPullRequest: boolean;
   embeddedRepo?: Partial<GitHubRepoItem>;
+}
+
+export interface GitHubReadmeItem {
+  repoFullName: string;
+  fileName: string;
+  path: string;
+  contentMarkdown: string;
+  sizeBytes: number;
+  sourceUrl: string;
+}
+
+export interface GitHubPullRequestItem {
+  id: string;
+  repoFullName: string;
+  prNumber: number;
+  title: string;
+  bodyMarkdown: string;
+  bodyExcerpt: string;
+  labels: string[];
+  sourceUrl: string;
+  sourceState: 'open' | 'closed' | 'merged';
+  isDraft: boolean;
+  authorLogin: string | null;
+  baseRef: string | null;
+  headRef: string | null;
+  additions: number | null;
+  deletions: number | null;
+  changedFiles: number | null;
+  recentActivityAt: string | null;
 }
 
 export interface GitHubSearchReposParams {
@@ -51,6 +81,16 @@ export interface GitHubSearchIssuesParams {
   language?: string;
   topic?: string;
   repos?: string[];
+  perPage?: number;
+  etag?: string | null;
+}
+
+export interface GitHubSearchPullRequestsParams {
+  query?: string;
+  language?: string;
+  topic?: string;
+  repos?: string[];
+  state?: 'open' | 'closed' | 'all';
   perPage?: number;
   etag?: string | null;
 }
@@ -110,6 +150,65 @@ export type GitHubGetIssueResult =
       rateLimit: GitHubRateLimitInfo;
     };
 
+export type GitHubGetReadmeResult =
+  | {
+      status: 'ok';
+      etag: string | null;
+      checkedAt: string;
+      rateLimit: GitHubRateLimitInfo;
+      readme: GitHubReadmeItem;
+    }
+  | {
+      status: 'not_modified';
+      etag: string | null;
+      checkedAt: string;
+      rateLimit: GitHubRateLimitInfo;
+    }
+  | {
+      status: 'not_found';
+      httpStatus: 404 | 410;
+      checkedAt: string;
+      rateLimit: GitHubRateLimitInfo;
+    };
+
+export type GitHubSearchPullRequestsResult =
+  | {
+      notModified: true;
+      etag: string | null;
+      checkedAt: string;
+      rateLimit: GitHubRateLimitInfo;
+    }
+  | {
+      notModified: false;
+      etag: string | null;
+      checkedAt: string;
+      rateLimit: GitHubRateLimitInfo;
+      totalCount: number;
+      incompleteResults: boolean;
+      items: GitHubPullRequestItem[];
+    };
+
+export type GitHubGetPullRequestResult =
+  | {
+      status: 'ok';
+      etag: string | null;
+      checkedAt: string;
+      rateLimit: GitHubRateLimitInfo;
+      pullRequest: GitHubPullRequestItem;
+    }
+  | {
+      status: 'not_modified';
+      etag: string | null;
+      checkedAt: string;
+      rateLimit: GitHubRateLimitInfo;
+    }
+  | {
+      status: 'deleted_or_inaccessible';
+      httpStatus: 404 | 410;
+      checkedAt: string;
+      rateLimit: GitHubRateLimitInfo;
+    };
+
 export interface GitHubClientOptions {
   baseUrl?: string;
   fetchImpl?: typeof fetch;
@@ -136,14 +235,45 @@ interface RawGitHubIssue {
   title?: unknown;
   body?: unknown;
   state?: unknown;
+  draft?: unknown;
   html_url?: unknown;
   repository_url?: unknown;
   labels?: unknown;
   assignees?: unknown;
-  pull_request?: unknown;
+  user?: { login?: unknown } | null;
+  pull_request?: { merged_at?: unknown } | unknown;
   updated_at?: unknown;
   created_at?: unknown;
   repository?: RawGitHubRepo;
+}
+
+interface RawGitHubReadme {
+  name?: unknown;
+  path?: unknown;
+  content?: unknown;
+  encoding?: unknown;
+  size?: unknown;
+  html_url?: unknown;
+}
+
+interface RawGitHubPullRequest {
+  number?: unknown;
+  title?: unknown;
+  body?: unknown;
+  state?: unknown;
+  draft?: unknown;
+  merged?: unknown;
+  merged_at?: unknown;
+  html_url?: unknown;
+  labels?: unknown;
+  user?: { login?: unknown } | null;
+  base?: { ref?: unknown; repo?: RawGitHubRepo } | null;
+  head?: { ref?: unknown } | null;
+  additions?: unknown;
+  deletions?: unknown;
+  changed_files?: unknown;
+  updated_at?: unknown;
+  created_at?: unknown;
 }
 
 const DEFAULT_BASE_URL = 'https://api.github.com';
@@ -184,6 +314,15 @@ function extractRateLimitInfo(headers: Headers, nowMs: number): GitHubRateLimitI
 
 function sanitizeSearchToken(value: string): string {
   return value.trim().replace(/[\r\n\t]+/g, ' ');
+}
+
+const MAX_MARKDOWN_LENGTH = 65_536;
+
+function normalizeMarkdownBody(body: unknown, maxLen = MAX_MARKDOWN_LENGTH): string {
+  if (typeof body !== 'string') return '';
+  const normalized = body.replace(/\r\n/g, '\n').trim();
+  if (normalized.length <= maxLen) return normalized;
+  return `${normalized.slice(0, maxLen - 1).trimEnd()}…`;
 }
 
 function buildBodyExcerpt(body: unknown, maxLen = 400): string {
@@ -273,6 +412,7 @@ function mapRawIssue(raw: RawGitHubIssue, fallbackRepoFullName?: string): GitHub
     issueNumber,
     title: raw.title,
     bodyExcerpt: buildBodyExcerpt(raw.body),
+    bodyMarkdown: normalizeMarkdownBody(raw.body),
     labels,
     sourceUrl: htmlUrl,
     sourceState,
@@ -286,6 +426,161 @@ function mapRawIssue(raw: RawGitHubIssue, fallbackRepoFullName?: string): GitHub
           : null,
     isPullRequest,
     embeddedRepo,
+  };
+}
+
+function mapRawSearchPullRequest(raw: RawGitHubIssue, fallbackRepoFullName?: string): GitHubPullRequestItem | null {
+  const repoFullName = parseRepoFullNameFromIssue(raw) ?? fallbackRepoFullName ?? null;
+  const prNumber = typeof raw.number === 'number' && Number.isInteger(raw.number) ? raw.number : null;
+  if (!repoFullName || prNumber === null || typeof raw.title !== 'string') {
+    return null;
+  }
+  const htmlUrl =
+    typeof raw.html_url === 'string' && raw.html_url.length > 0
+      ? raw.html_url
+      : `https://github.com/${repoFullName}/pull/${prNumber}`;
+  const isPullRequest = Boolean(raw.pull_request) || /\/pull\/\d+(?:$|[?#])/.test(htmlUrl);
+  if (!isPullRequest) return null;
+
+  const prObj =
+    raw.pull_request && typeof raw.pull_request === 'object'
+      ? (raw.pull_request as { merged_at?: unknown })
+      : null;
+  const merged = Boolean(prObj && typeof prObj.merged_at === 'string' && prObj.merged_at.length > 0);
+  const sourceState: 'open' | 'closed' | 'merged' = merged
+    ? 'merged'
+    : raw.state === 'closed'
+      ? 'closed'
+      : 'open';
+  const labels = Array.isArray(raw.labels)
+    ? raw.labels
+        .map(l =>
+          l && typeof l === 'object' && typeof (l as { name?: unknown }).name === 'string'
+            ? (l as { name: string }).name.trim()
+            : '',
+        )
+        .filter(Boolean)
+    : [];
+  const authorLogin =
+    raw.user && typeof raw.user.login === 'string' && raw.user.login.trim().length > 0
+      ? raw.user.login.trim()
+      : null;
+
+  return {
+    id: `${repoFullName}#${prNumber}`,
+    repoFullName,
+    prNumber,
+    title: raw.title,
+    bodyMarkdown: normalizeMarkdownBody(raw.body),
+    bodyExcerpt: buildBodyExcerpt(raw.body),
+    labels,
+    sourceUrl: htmlUrl,
+    sourceState,
+    isDraft: Boolean(raw.draft),
+    authorLogin,
+    baseRef: null,
+    headRef: null,
+    additions: null,
+    deletions: null,
+    changedFiles: null,
+    recentActivityAt:
+      typeof raw.updated_at === 'string'
+        ? raw.updated_at
+        : typeof raw.created_at === 'string'
+          ? raw.created_at
+          : null,
+  };
+}
+
+function mapRawPullRequest(raw: RawGitHubPullRequest, fallbackRepoFullName: string): GitHubPullRequestItem | null {
+  const repoFullName =
+    raw.base?.repo && typeof raw.base.repo.full_name === 'string' && raw.base.repo.full_name.includes('/')
+      ? raw.base.repo.full_name
+      : fallbackRepoFullName;
+  const prNumber = typeof raw.number === 'number' && Number.isInteger(raw.number) ? raw.number : null;
+  if (!repoFullName || prNumber === null || typeof raw.title !== 'string') {
+    return null;
+  }
+  const htmlUrl =
+    typeof raw.html_url === 'string' && raw.html_url.length > 0
+      ? raw.html_url
+      : `https://github.com/${repoFullName}/pull/${prNumber}`;
+  const isMerged =
+    raw.merged === true || (typeof raw.merged_at === 'string' && raw.merged_at.trim().length > 0);
+  const sourceState: 'open' | 'closed' | 'merged' = isMerged
+    ? 'merged'
+    : raw.state === 'closed'
+      ? 'closed'
+      : 'open';
+  const labels = Array.isArray(raw.labels)
+    ? raw.labels
+        .map(l =>
+          l && typeof l === 'object' && typeof (l as { name?: unknown }).name === 'string'
+            ? (l as { name: string }).name.trim()
+            : '',
+        )
+        .filter(Boolean)
+    : [];
+  const authorLogin =
+    raw.user && typeof raw.user.login === 'string' && raw.user.login.trim().length > 0
+      ? raw.user.login.trim()
+      : null;
+
+  return {
+    id: `${repoFullName}#${prNumber}`,
+    repoFullName,
+    prNumber,
+    title: raw.title,
+    bodyMarkdown: normalizeMarkdownBody(raw.body),
+    bodyExcerpt: buildBodyExcerpt(raw.body),
+    labels,
+    sourceUrl: htmlUrl,
+    sourceState,
+    isDraft: Boolean(raw.draft),
+    authorLogin,
+    baseRef: typeof raw.base?.ref === 'string' ? raw.base.ref : null,
+    headRef: typeof raw.head?.ref === 'string' ? raw.head.ref : null,
+    additions: typeof raw.additions === 'number' && Number.isFinite(raw.additions) ? Math.floor(raw.additions) : null,
+    deletions: typeof raw.deletions === 'number' && Number.isFinite(raw.deletions) ? Math.floor(raw.deletions) : null,
+    changedFiles:
+      typeof raw.changed_files === 'number' && Number.isFinite(raw.changed_files)
+        ? Math.floor(raw.changed_files)
+        : null,
+    recentActivityAt:
+      typeof raw.updated_at === 'string'
+        ? raw.updated_at
+        : typeof raw.created_at === 'string'
+          ? raw.created_at
+          : null,
+  };
+}
+
+function mapRawReadme(raw: RawGitHubReadme, repoFullName: string): GitHubReadmeItem | null {
+  if (typeof raw.content !== 'string') return null;
+  const encoding = typeof raw.encoding === 'string' ? raw.encoding.toLowerCase() : 'base64';
+  const decoded =
+    encoding === 'base64'
+      ? Buffer.from(raw.content.replace(/\s+/g, ''), 'base64').toString('utf8')
+      : raw.content;
+  const contentMarkdown = normalizeMarkdownBody(decoded);
+  const fileName = typeof raw.name === 'string' && raw.name.trim() ? raw.name.trim() : 'README.md';
+  const path = typeof raw.path === 'string' && raw.path.trim() ? raw.path.trim() : fileName;
+  const sizeBytes =
+    typeof raw.size === 'number' && Number.isFinite(raw.size) && raw.size >= 0
+      ? Math.floor(raw.size)
+      : Buffer.byteLength(contentMarkdown, 'utf8');
+  const sourceUrl =
+    typeof raw.html_url === 'string' && raw.html_url.length > 0
+      ? raw.html_url
+      : `https://github.com/${repoFullName}/blob/HEAD/${path}`;
+
+  return {
+    repoFullName,
+    fileName,
+    path,
+    contentMarkdown,
+    sizeBytes,
+    sourceUrl,
   };
 }
 
@@ -489,6 +784,157 @@ export class GitHubClient {
         checkedAt: res.checkedAt,
         rateLimit: res.rateLimit,
         issue: mapped,
+      };
+    });
+  }
+
+  async getRepoReadme(
+    owner: string,
+    repo: string,
+    etag?: string | null,
+  ): Promise<GitHubGetReadmeResult> {
+    const cleanOwner = encodeURIComponent(owner);
+    const cleanRepo = encodeURIComponent(repo);
+    const url = `${this.baseUrl}/repos/${cleanOwner}/${cleanRepo}/readme`;
+    const effectiveEtag = etag !== undefined ? etag : this.etagByUrl.get(url) ?? null;
+
+    return this.singleflight(`readme:${url}:${effectiveEtag ?? ''}`, async () => {
+      const res = await this.enqueueRequest(url, effectiveEtag, { allowNotFound: true });
+      if (res.status === 304) {
+        return {
+          status: 'not_modified',
+          etag: res.etag ?? effectiveEtag,
+          checkedAt: res.checkedAt,
+          rateLimit: res.rateLimit,
+        };
+      }
+      if (res.status === 404 || res.status === 410) {
+        return {
+          status: 'not_found',
+          httpStatus: res.status,
+          checkedAt: res.checkedAt,
+          rateLimit: res.rateLimit,
+        };
+      }
+      const mapped = mapRawReadme(res.body as RawGitHubReadme, `${owner}/${repo}`);
+      if (!mapped) {
+        throw new ServiceError('EXTERNAL_UNAVAILABLE', 'GitHub README 응답 형식을 해석하지 못했어요.');
+      }
+      return {
+        status: 'ok',
+        etag: res.etag,
+        checkedAt: res.checkedAt,
+        rateLimit: res.rateLimit,
+        readme: mapped,
+      };
+    });
+  }
+
+  async searchPullRequests(
+    params: GitHubSearchPullRequestsParams = {},
+  ): Promise<GitHubSearchPullRequestsResult> {
+    const terms: string[] = ['is:pr'];
+    if (params.state === 'closed') {
+      terms.push('is:closed');
+    } else if (params.state !== 'all') {
+      terms.push('is:open');
+    }
+    if (params.repos && params.repos.length > 0) {
+      for (const repo of params.repos.slice(0, 5)) {
+        if (repo.includes('/')) {
+          terms.push(`repo:${sanitizeSearchToken(repo)}`);
+        }
+      }
+    }
+    if (params.language && params.language.trim()) {
+      terms.push(`language:${sanitizeSearchToken(params.language)}`);
+    }
+    if (params.topic && params.topic.trim()) {
+      terms.push(`label:${sanitizeSearchToken(params.topic)}`);
+    }
+    if (params.query && params.query.trim()) {
+      terms.push(sanitizeSearchToken(params.query));
+    }
+
+    const searchParams = new URLSearchParams({
+      q: terms.join(' '),
+      sort: 'updated',
+      order: 'desc',
+      per_page: String(Math.min(50, Math.max(1, params.perPage ?? 20))),
+    });
+    const url = `${this.baseUrl}/search/issues?${searchParams.toString()}`;
+    const etag = params.etag !== undefined ? params.etag : this.etagByUrl.get(url) ?? null;
+
+    return this.singleflight(`prs:${url}:${etag ?? ''}`, async () => {
+      const res = await this.enqueueRequest(url, etag);
+      if (res.status === 304) {
+        return {
+          notModified: true,
+          etag: res.etag ?? etag,
+          checkedAt: res.checkedAt,
+          rateLimit: res.rateLimit,
+        };
+      }
+      const data = res.body as {
+        total_count?: unknown;
+        incomplete_results?: unknown;
+        items?: unknown;
+      };
+      const rawItems = Array.isArray(data?.items) ? (data.items as RawGitHubIssue[]) : [];
+      const items = rawItems
+        .map(raw => mapRawSearchPullRequest(raw))
+        .filter((item): item is GitHubPullRequestItem => item !== null);
+      return {
+        notModified: false,
+        etag: res.etag,
+        checkedAt: res.checkedAt,
+        rateLimit: res.rateLimit,
+        totalCount: typeof data?.total_count === 'number' ? data.total_count : items.length,
+        incompleteResults: Boolean(data?.incomplete_results),
+        items,
+      };
+    });
+  }
+
+  async getPullRequest(
+    owner: string,
+    repo: string,
+    prNumber: number,
+    etag?: string | null,
+  ): Promise<GitHubGetPullRequestResult> {
+    const cleanOwner = encodeURIComponent(owner);
+    const cleanRepo = encodeURIComponent(repo);
+    const url = `${this.baseUrl}/repos/${cleanOwner}/${cleanRepo}/pulls/${prNumber}`;
+    const effectiveEtag = etag !== undefined ? etag : this.etagByUrl.get(url) ?? null;
+
+    return this.singleflight(`pr:${url}:${effectiveEtag ?? ''}`, async () => {
+      const res = await this.enqueueRequest(url, effectiveEtag, { allowNotFound: true });
+      if (res.status === 304) {
+        return {
+          status: 'not_modified',
+          etag: res.etag ?? effectiveEtag,
+          checkedAt: res.checkedAt,
+          rateLimit: res.rateLimit,
+        };
+      }
+      if (res.status === 404 || res.status === 410) {
+        return {
+          status: 'deleted_or_inaccessible',
+          httpStatus: res.status,
+          checkedAt: res.checkedAt,
+          rateLimit: res.rateLimit,
+        };
+      }
+      const mapped = mapRawPullRequest(res.body as RawGitHubPullRequest, `${owner}/${repo}`);
+      if (!mapped) {
+        throw new ServiceError('EXTERNAL_UNAVAILABLE', 'GitHub PR 응답 형식을 해석하지 못했어요.');
+      }
+      return {
+        status: 'ok',
+        etag: res.etag,
+        checkedAt: res.checkedAt,
+        rateLimit: res.rateLimit,
+        pullRequest: mapped,
       };
     });
   }

@@ -441,3 +441,214 @@ export const SEED_DEMO_EXPLANATIONS: readonly SeedDemoExplanationSpec[] = [
     ],
   },
 ];
+
+export interface SeedReadmeSpec {
+  repoFullName: string;
+  fileName: string;
+  path: string;
+  contentMarkdown: string;
+  sourceUrl: string;
+  checkedAt: string;
+}
+
+export interface SeedPullRequestSpec {
+  id: string;
+  repoFullName: string;
+  prNumber: number;
+  title: string;
+  bodyMarkdown: string;
+  bodyExcerpt: string;
+  labels: string[];
+  sourceUrl: string;
+  sourceState: 'open' | 'closed' | 'merged';
+  isDraft: boolean;
+  authorLogin: string | null;
+  baseRef: string | null;
+  headRef: string | null;
+  additions: number | null;
+  deletions: number | null;
+  changedFiles: number | null;
+  recentActivityAt: string | null;
+  checkedAt: string;
+}
+
+export const SEED_READMES: readonly SeedReadmeSpec[] = [
+  {
+    repoFullName: 'hanbit-oss/term-lint',
+    fileName: 'README.md',
+    path: 'README.md',
+    sourceUrl: 'https://github.com/hanbit-oss/term-lint/blob/main/README.md',
+    checkedAt: SEED_SNAPSHOT_CHECKED_AT,
+    contentMarkdown: `# term-lint
+
+터미널 TUI 앱의 **ANSI 제어문자 안전성**과 **CJK 전각 문자 폭 정렬**을 자동 검사하는 CLI 린터입니다.
+
+> **Why?** 한글·이모지가 포함된 TUI 테이블은 \`string.length\` 대신 \`displayWidth\`로 계산해야 테두리가 깨지지 않습니다.
+
+## 빠른 시작
+
+\`\`\`bash
+npx term-lint check ./src/tui --strict-cjk
+\`\`\`
+
+## 지원 규칙
+
+| 규칙 ID | 설명 | 기본 심각도 |
+| --- | --- | --- |
+| \`cjk-width\` | 전각 문자 폭 불일치 감지 | error |
+| \`ansi-escape\` | 비신뢰 입력 내 제어문자 차단 | error |
+| \`no-color-fallback\` | NO_COLOR 환경 대비 확인 | warn |
+
+## 기여 체크리스트
+- [x] Ink 8 / React 19 호환 테스트
+- [x] ETag 304 조건부 요청 지원
+- [ ] GFM 표 셀 줄바꿈 규칙 추가`,
+  },
+  {
+    repoFullName: 'core-systems/tiny-sqlite-engine',
+    fileName: 'README.md',
+    path: 'README.md',
+    sourceUrl: 'https://github.com/core-systems/tiny-sqlite-engine/blob/main/README.md',
+    checkedAt: SEED_SNAPSHOT_CHECKED_AT,
+    contentMarkdown: `# tiny-sqlite-engine
+
+고성능 임베디드 SQLite 스토리지 엔진 및 WAL 진단 툴킷입니다.
+
+## 주요 특징
+- 제로 카피 페이지 캐시 및 스냅샷 복구
+- **CLI 벤치마크** 내장 (\`tiny-sqlite bench --wal\`)
+
+\`\`\`sh
+tiny-sqlite inspect ./world.db --verify
+\`\`\`
+
+## 라이선스
+MIT License`,
+  },
+  {
+    repoFullName: 'open-protocol/mcp-inspector-lite',
+    fileName: 'README.md',
+    path: 'README.md',
+    sourceUrl: 'https://github.com/open-protocol/mcp-inspector-lite/blob/main/README.md',
+    checkedAt: SEED_SNAPSHOT_CHECKED_AT,
+    contentMarkdown: `# mcp-inspector-lite
+
+stdio 및 Streamable HTTP 기반 **MCP 서버**를 터미널에서 즉시 검증하는 경량 도구입니다.
+
+## 설치
+
+\`\`\`bash
+pip install mcp-inspector-lite
+mcp-inspect --stdio "node dist/mcp/stdio-server.js"
+\`\`\`
+
+## 주요 기능
+- 도구 스키마 자동 검증 및 JSON-RPC 타임라인 추적
+- 무인증 공개 엔드포인트 보안 체크`,
+  },
+  {
+    repoFullName: 'seoul-tools/sqlite-migrator',
+    fileName: 'README.md',
+    path: 'README.md',
+    sourceUrl: 'https://github.com/seoul-tools/sqlite-migrator/blob/main/README.md',
+    checkedAt: SEED_SNAPSHOT_CHECKED_AT,
+    contentMarkdown: `# sqlite-migrator
+
+Node.js 내장 \`node:sqlite\`(\`DatabaseSync\`) 전용 무의존성 마이그레이션 러너.
+
+\`\`\`ts
+applyMigrations(db, { dir: './migrations' });
+\`\`\`
+
+- [x] 트랜잭션 원자적 적용
+- [ ] 체크섬 검증 옵션`,
+  },
+];
+
+export const SEED_PULL_REQUESTS: readonly SeedPullRequestSpec[] = [
+  {
+    id: 'hanbit-oss/term-lint#48',
+    repoFullName: 'hanbit-oss/term-lint',
+    prNumber: 48,
+    title: 'feat: GFM 표 셀 CJK 폭 계산 및 TUI 렌더러',
+    bodyExcerpt: 'hanbit-oss/term-lint#14 이슈를 해결하기 위해 GFM 표 셀의 CJK 폭 계산 로직을 추가했습니다.',
+    bodyMarkdown: `## 변경 요약
+
+\`hanbit-oss/term-lint#14\` 이슈를 해결하기 위해 GFM 표 셀의 CJK 폭 계산 로직을 추가했습니다.
+
+### 핵심 변경
+- \`parseMarkdownBlocks()\`에서 파이프 테이블 파싱 추가
+- \`displayWidth()\` 기반으로 열별 최소/최대 폭 계산 후 \`truncateByWidth\` 적용
+- \`NO_COLOR\` 모드에서 테두리를 ASCII(\`+-|\`)로 폴백
+
+\`\`\`ts
+const colWidths = computeTableColumnWidths(rows, innerWidth - 4);
+\`\`\`
+
+### 테스트 체크리스트
+- [x] 한글 + 영문 + 이모지 혼합 셀 정렬 단위 테스트
+- [x] 80 cols 좁은 터미널에서 오버플로 방지 확인
+- [ ] Windows Terminal 폰트 렌더링 수동 확인`,
+    labels: ['enhancement', 'tui'],
+    sourceUrl: 'https://github.com/hanbit-oss/term-lint/pull/48',
+    sourceState: 'open',
+    isDraft: false,
+    authorLogin: 'minji-dev',
+    baseRef: 'main',
+    headRef: 'feat/gfm-table-width',
+    additions: 342,
+    deletions: 48,
+    changedFiles: 6,
+    recentActivityAt: '2026-11-27T14:20:00.000Z',
+    checkedAt: SEED_SNAPSHOT_CHECKED_AT,
+  },
+  {
+    id: 'open-protocol/mcp-inspector-lite#112',
+    repoFullName: 'open-protocol/mcp-inspector-lite',
+    prNumber: 112,
+    title: 'fix: ETag 304 응답 시 캐시 타임스탬프 갱신',
+    bodyExcerpt: 'GitHub API가 304 Not Modified를 반환할 때 checked_at이 갱신되지 않던 문제를 수정합니다.',
+    bodyMarkdown: `## 문제 원인
+
+GitHub API가 \`304 Not Modified\`를 반환할 때 \`checked_at\`이 갱신되지 않아 불필요한 재요청이 발생했습니다.
+
+> 수정 후 10분 TTL 동안 추가 API 호출 0건 확인.`,
+    labels: ['bug', 'cache'],
+    sourceUrl: 'https://github.com/open-protocol/mcp-inspector-lite/pull/112',
+    sourceState: 'merged',
+    isDraft: false,
+    authorLogin: 'jihoon',
+    baseRef: 'main',
+    headRef: 'fix/etag-304-ttl',
+    additions: 54,
+    deletions: 12,
+    changedFiles: 2,
+    recentActivityAt: '2026-11-26T12:10:00.000Z',
+    checkedAt: SEED_SNAPSHOT_CHECKED_AT,
+  },
+  {
+    id: 'seoul-tools/sqlite-migrator#29',
+    repoFullName: 'seoul-tools/sqlite-migrator',
+    prNumber: 29,
+    title: 'docs: 마이그레이션 롤백 가이드 및 예제 추가',
+    bodyExcerpt: '트랜잭션 실패 시 BEGIN IMMEDIATE → ROLLBACK 동작 예제를 README에 추가하는 초안입니다.',
+    bodyMarkdown: `## 작업 중
+
+트랜잭션 실패 시 \`BEGIN IMMEDIATE\` → \`ROLLBACK\` 동작 예제를 README에 추가하는 초안입니다.
+
+- [x] 기본 롤백 시나리오 작성
+- [ ] WAL 모드 주의사항 보강`,
+    labels: ['documentation'],
+    sourceUrl: 'https://github.com/seoul-tools/sqlite-migrator/pull/29',
+    sourceState: 'open',
+    isDraft: true,
+    authorLogin: 'sora-k',
+    baseRef: 'main',
+    headRef: 'docs/rollback-guide',
+    additions: 88,
+    deletions: 5,
+    changedFiles: 3,
+    recentActivityAt: '2026-11-25T09:00:00.000Z',
+    checkedAt: SEED_SNAPSHOT_CHECKED_AT,
+  },
+];

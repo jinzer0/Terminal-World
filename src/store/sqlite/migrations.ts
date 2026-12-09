@@ -414,6 +414,51 @@ CREATE TABLE IF NOT EXISTS tui_preferences (
 );
 `,
   },
+  {
+    version: 3,
+    name: '003_oss_readme_and_prs',
+    sql: `
+ALTER TABLE external_issues ADD COLUMN body_markdown TEXT NOT NULL DEFAULT '';
+
+CREATE TABLE IF NOT EXISTS repo_readmes (
+  repo_full_name TEXT PRIMARY KEY REFERENCES opensource_repos(full_name) ON DELETE CASCADE,
+  file_name TEXT NOT NULL DEFAULT 'README.md',
+  path TEXT NOT NULL DEFAULT 'README.md',
+  content_markdown TEXT NOT NULL DEFAULT '',
+  size_bytes INTEGER NOT NULL DEFAULT 0,
+  source_url TEXT NOT NULL,
+  etag TEXT,
+  checked_at TEXT NOT NULL,
+  data_origin TEXT NOT NULL CHECK (data_origin IN ('live_github', 'seed_snapshot'))
+);
+
+CREATE TABLE IF NOT EXISTS external_pull_requests (
+  id TEXT PRIMARY KEY,
+  repo_full_name TEXT NOT NULL REFERENCES opensource_repos(full_name) ON DELETE CASCADE,
+  pr_number INTEGER NOT NULL,
+  title TEXT NOT NULL,
+  body_markdown TEXT NOT NULL DEFAULT '',
+  body_excerpt TEXT NOT NULL DEFAULT '',
+  labels_json TEXT NOT NULL DEFAULT '[]',
+  source_url TEXT NOT NULL,
+  source_state TEXT NOT NULL CHECK (source_state IN ('open', 'closed', 'merged', 'deleted_or_inaccessible')),
+  is_draft INTEGER NOT NULL DEFAULT 0 CHECK (is_draft IN (0, 1)),
+  author_login TEXT,
+  base_ref TEXT,
+  head_ref TEXT,
+  additions INTEGER,
+  deletions INTEGER,
+  changed_files INTEGER,
+  recent_activity_at TEXT,
+  etag TEXT,
+  checked_at TEXT NOT NULL,
+  data_origin TEXT NOT NULL CHECK (data_origin IN ('live_github', 'seed_snapshot'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_external_prs_repo
+  ON external_pull_requests(repo_full_name, recent_activity_at DESC);
+`,
+  },
 ];
 
 export function applyMigrations(db: DatabaseSync): void {

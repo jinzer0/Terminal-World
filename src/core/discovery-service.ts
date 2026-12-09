@@ -6,9 +6,16 @@ import {
 import {
   GitHubClient,
   type GitHubIssueItem,
+  type GitHubPullRequestItem,
+  type GitHubReadmeItem,
   type GitHubRepoItem,
 } from '../discovery/github-client.js';
-import { SEED_ISSUES, SEED_REPOS } from '../discovery/seed-snapshot.js';
+import {
+  SEED_ISSUES,
+  SEED_PULL_REQUESTS,
+  SEED_READMES,
+  SEED_REPOS,
+} from '../discovery/seed-snapshot.js';
 import type { WorldDatabase } from '../store/sqlite/database.js';
 import { type Clock, DAY_MS, SystemClock } from './clock.js';
 import { ServiceError, type ServiceErrorCode } from './errors.js';
@@ -65,6 +72,7 @@ export interface ExternalIssueView {
   issueNumber: number;
   title: string;
   bodyExcerpt: string;
+  bodyMarkdown: string;
   labels: string[];
   sourceUrl: string;
   sourceState: ExternalIssueState;
@@ -75,6 +83,82 @@ export interface ExternalIssueView {
   dataOrigin: DataOrigin;
   untrustedContent: true;
   repo: OpenSourceRepoView;
+}
+
+export interface RepoReadmeView {
+  repoFullName: string;
+  fileName: string;
+  path: string;
+  contentMarkdown: string;
+  sizeBytes: number;
+  sourceUrl: string;
+  etag: string | null;
+  checkedAt: string;
+  dataOrigin: DataOrigin;
+  untrustedContent: true;
+}
+
+export interface RepoReadmeResult {
+  readme: RepoReadmeView;
+  stale: boolean;
+  latestUnconfirmed: boolean;
+  fallbackErrorCode: ServiceErrorCode | null;
+  statusNotice: string | null;
+}
+
+export type ExternalPullRequestState = 'open' | 'closed' | 'merged' | 'deleted_or_inaccessible';
+
+export interface ExternalPullRequestView {
+  id: string;
+  repoFullName: string;
+  prNumber: number;
+  title: string;
+  bodyMarkdown: string;
+  bodyExcerpt: string;
+  labels: string[];
+  sourceUrl: string;
+  sourceState: ExternalPullRequestState;
+  isDraft: boolean;
+  authorLogin: string | null;
+  baseRef: string | null;
+  headRef: string | null;
+  additions: number | null;
+  deletions: number | null;
+  changedFiles: number | null;
+  recentActivityAt: string | null;
+  etag: string | null;
+  checkedAt: string;
+  dataOrigin: DataOrigin;
+  untrustedContent: true;
+  repo: OpenSourceRepoView | null;
+}
+
+export interface PullRequestsQuery {
+  language?: string;
+  topic?: string;
+  query?: string;
+  repoFullName?: string;
+  state?: 'open' | 'closed' | 'all';
+  limit?: number;
+  forceRefresh?: boolean;
+}
+
+export interface PullRequestsResult {
+  items: ExternalPullRequestView[];
+  checkedAt: string;
+  dataOrigin: DataOrigin;
+  stale: boolean;
+  latestUnconfirmed: boolean;
+  fallbackErrorCode: ServiceErrorCode | null;
+  scopeNote: string;
+}
+
+export interface PullRequestDetailResult {
+  pullRequest: ExternalPullRequestView;
+  stale: boolean;
+  latestUnconfirmed: boolean;
+  fallbackErrorCode: ServiceErrorCode | null;
+  statusNotice: string | null;
 }
 
 export interface ClassificationCriteria {
@@ -200,6 +284,7 @@ interface IssueRow {
   issue_number: number;
   title: string;
   body_excerpt: string;
+  body_markdown: string;
   labels_json: string;
   source_url: string;
   source_state: ExternalIssueState;
@@ -210,11 +295,47 @@ interface IssueRow {
   data_origin: DataOrigin;
 }
 
+interface ReadmeRow {
+  repo_full_name: string;
+  file_name: string;
+  path: string;
+  content_markdown: string;
+  size_bytes: number;
+  source_url: string;
+  etag: string | null;
+  checked_at: string;
+  data_origin: DataOrigin;
+}
+
+interface PullRequestRow {
+  id: string;
+  repo_full_name: string;
+  pr_number: number;
+  title: string;
+  body_markdown: string;
+  body_excerpt: string;
+  labels_json: string;
+  source_url: string;
+  source_state: ExternalPullRequestState;
+  is_draft: number;
+  author_login: string | null;
+  base_ref: string | null;
+  head_ref: string | null;
+  additions: number | null;
+  deletions: number | null;
+  changed_files: number | null;
+  recent_activity_at: string | null;
+  etag: string | null;
+  checked_at: string;
+  data_origin: DataOrigin;
+}
+
 interface QueryCacheEntry {
   checkedAtMs: number;
   etag: string | null;
   repoKeys?: string[];
   issueIds?: string[];
+  prIds?: string[];
 }
 
 /**
@@ -347,6 +468,40 @@ function parseIssueId(issueId: string): { repoFullName: string; owner: string; r
   return { repoFullName, owner, repo, issueNumber };
 }
 
+function parseRepoFullName(fullName: string): { repoFullName: string; owner: string; repo: string } {
+  const trimmed = fullName.trim();
+  const match = /^([^/\s#]+)\/([^/\s#]+)$/.exec(trimmed);
+  if (!match) {
+    throw new ServiceError(
+      'INVALID_INPUT',
+      '저장소 이름은 owner/repo 형식으로 입력해 주세요.',
+      'repoFullName',
+    );
+  }
+  const owner = match[1]!;
+  const repo = match[2]!;
+  return { repoFullName: `${owner}/${repo}`, owner, repo };
+}
+
+function parsePullRequestId(prId: string): { repoFullName: string; owner: string; repo: string; prNumber: number } {
+  const trimmed = prId.trim();
+  const match = /^([^/\s#]+\/[^/\s#]+)#(\d+)$/.exec(trimmed);
+  if (!match) {
+    throw new ServiceError(
+      'INVALID_INPUT',
+      'PR 식별자는 owner/repo#번호 형식으로 입력해 주세요.',
+      'prId',
+    );
+  }
+  const repoFullName = match[1]!;
+  const prNumber = Number(match[2]!);
+  if (!Number.isInteger(prNumber) || prNumber <= 0) {
+    throw new ServiceError('INVALID_INPUT', '올바른 PR 번호를 입력해 주세요.', 'prId');
+  }
+  const [owner, repo] = repoFullName.split('/') as [string, string];
+  return { repoFullName, owner, repo, prNumber };
+}
+
 function parseJsonStringArray(json: string): string[] {
   try {
     const parsed = JSON.parse(json) as unknown;
@@ -468,13 +623,14 @@ export class DiscoveryService {
 
       const upsertIssue = this.db.db.prepare(`
         INSERT INTO external_issues (
-          id, repo_full_name, issue_number, title, body_excerpt, labels_json,
+          id, repo_full_name, issue_number, title, body_excerpt, body_markdown, labels_json,
           source_url, source_state, assignees_json, linked_prs_json,
           recent_activity_at, checked_at, data_origin
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'seed_snapshot')
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'seed_snapshot')
         ON CONFLICT(id) DO UPDATE SET
           title = excluded.title,
           body_excerpt = excluded.body_excerpt,
+          body_markdown = excluded.body_markdown,
           labels_json = excluded.labels_json,
           source_url = excluded.source_url,
           source_state = excluded.source_state,
@@ -493,6 +649,7 @@ export class DiscoveryService {
           issue.issueNumber,
           issue.title,
           issue.bodyExcerpt,
+          issue.bodyExcerpt,
           JSON.stringify(issue.labels),
           issue.sourceUrl,
           issue.sourceState,
@@ -500,6 +657,84 @@ export class DiscoveryService {
           JSON.stringify(issue.linkedPrs),
           issue.recentActivityAt,
           issue.checkedAt,
+        );
+      }
+
+      const upsertReadme = this.db.db.prepare(`
+        INSERT INTO repo_readmes (
+          repo_full_name, file_name, path, content_markdown, size_bytes,
+          source_url, etag, checked_at, data_origin
+        ) VALUES (?, ?, ?, ?, ?, ?, NULL, ?, 'seed_snapshot')
+        ON CONFLICT(repo_full_name) DO UPDATE SET
+          file_name = excluded.file_name,
+          path = excluded.path,
+          content_markdown = excluded.content_markdown,
+          size_bytes = excluded.size_bytes,
+          source_url = excluded.source_url,
+          checked_at = excluded.checked_at,
+          data_origin = 'seed_snapshot'
+        WHERE repo_readmes.data_origin != 'live_github'
+      `);
+
+      for (const readme of SEED_READMES) {
+        upsertReadme.run(
+          readme.repoFullName,
+          readme.fileName,
+          readme.path,
+          readme.contentMarkdown,
+          Buffer.byteLength(readme.contentMarkdown, 'utf8'),
+          readme.sourceUrl,
+          readme.checkedAt,
+        );
+      }
+
+      const upsertPr = this.db.db.prepare(`
+        INSERT INTO external_pull_requests (
+          id, repo_full_name, pr_number, title, body_markdown, body_excerpt,
+          labels_json, source_url, source_state, is_draft, author_login,
+          base_ref, head_ref, additions, deletions, changed_files,
+          recent_activity_at, etag, checked_at, data_origin
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, 'seed_snapshot')
+        ON CONFLICT(id) DO UPDATE SET
+          title = excluded.title,
+          body_markdown = excluded.body_markdown,
+          body_excerpt = excluded.body_excerpt,
+          labels_json = excluded.labels_json,
+          source_url = excluded.source_url,
+          source_state = excluded.source_state,
+          is_draft = excluded.is_draft,
+          author_login = excluded.author_login,
+          base_ref = excluded.base_ref,
+          head_ref = excluded.head_ref,
+          additions = excluded.additions,
+          deletions = excluded.deletions,
+          changed_files = excluded.changed_files,
+          recent_activity_at = excluded.recent_activity_at,
+          checked_at = excluded.checked_at,
+          data_origin = 'seed_snapshot'
+        WHERE external_pull_requests.data_origin != 'live_github'
+      `);
+
+      for (const pr of SEED_PULL_REQUESTS) {
+        upsertPr.run(
+          pr.id,
+          pr.repoFullName,
+          pr.prNumber,
+          pr.title,
+          pr.bodyMarkdown,
+          pr.bodyExcerpt,
+          JSON.stringify(pr.labels),
+          pr.sourceUrl,
+          pr.sourceState,
+          pr.isDraft ? 1 : 0,
+          pr.authorLogin,
+          pr.baseRef,
+          pr.headRef,
+          pr.additions,
+          pr.deletions,
+          pr.changedFiles,
+          pr.recentActivityAt,
+          pr.checkedAt,
         );
       }
     });
@@ -997,6 +1232,339 @@ export class DiscoveryService {
   }
 
   /**
+   * Loads a repository's README.md with 30-minute TTL, ETag 304, SQLite caching,
+   * and offline/rate-limit seed or stale fallback.
+   */
+  async getRepoReadme(
+    repoFullName: string,
+    options: { forceRefresh?: boolean } = {},
+  ): Promise<RepoReadmeResult> {
+    const parsed = parseRepoFullName(repoFullName);
+    const existing = this.getStoredReadmeView(parsed.repoFullName);
+    const nowMs = this.clock.now().getTime();
+
+    if (
+      !options.forceRefresh &&
+      existing &&
+      existing.dataOrigin === 'live_github' &&
+      nowMs - Date.parse(existing.checkedAt) < this.listCacheTtlMs
+    ) {
+      return {
+        readme: existing,
+        stale: false,
+        latestUnconfirmed: false,
+        fallbackErrorCode: null,
+        statusNotice: null,
+      };
+    }
+
+    return this.deduplicateOperation(
+      `readme:${parsed.repoFullName}:${Boolean(options.forceRefresh)}`,
+      async () => {
+        try {
+          const res = await this.githubClient.getRepoReadme(
+            parsed.owner,
+            parsed.repo,
+            existing?.etag ?? null,
+          );
+
+          if (res.status === 'not_modified') {
+            if (existing) {
+              this.touchReadmeCheckedAt(parsed.repoFullName, res.checkedAt, res.etag);
+              const updated = this.getStoredReadmeView(parsed.repoFullName) ?? existing;
+              return {
+                readme: updated,
+                stale: false,
+                latestUnconfirmed: false,
+                fallbackErrorCode: null,
+                statusNotice: null,
+              };
+            }
+            throw new ServiceError('NOT_FOUND', 'README 캐시를 찾을 수 없습니다.', 'repoFullName');
+          }
+
+          if (res.status === 'not_found') {
+            throw new ServiceError(
+              'NOT_FOUND',
+              `${parsed.repoFullName} 저장소에서 README.md를 찾을 수 없습니다 (${res.httpStatus}).`,
+              'repoFullName',
+            );
+          }
+
+          this.upsertLiveReadme(res.readme, res.checkedAt, res.etag);
+          const updated = this.getStoredReadmeView(parsed.repoFullName)!;
+          return {
+            readme: updated,
+            stale: false,
+            latestUnconfirmed: false,
+            fallbackErrorCode: null,
+            statusNotice: null,
+          };
+        } catch (err) {
+          if (err instanceof ServiceError && (err.code === 'NOT_FOUND' || err.code === 'INVALID_INPUT')) {
+            throw err;
+          }
+          const serviceErr = this.asExternalOrRateLimitError(err);
+          if (existing) {
+            return {
+              readme: existing,
+              stale: true,
+              latestUnconfirmed: true,
+              fallbackErrorCode: serviceErr.code,
+              statusNotice: '일시적으로 캐시된 README를 표시합니다.',
+            };
+          }
+          throw serviceErr;
+        }
+      },
+    );
+  }
+
+  /**
+   * Searches public GitHub Pull Requests with optional language/topic/query/repo filters.
+   * Falls back to cached live or seed PRs when GitHub is unavailable or rate-limited.
+   */
+  async searchPullRequests(options: PullRequestsQuery = {}): Promise<PullRequestsResult> {
+    const cacheKey = this.buildPrsCacheKey(options);
+    const limit = Math.min(50, Math.max(1, options.limit ?? 20));
+    const nowMs = this.clock.now().getTime();
+    const cached = this.listCache.get(cacheKey);
+    const scopeNote = options.repoFullName
+      ? `${options.repoFullName} Pull Requests`
+      : '공개 GitHub Pull Requests';
+
+    if (!options.forceRefresh && cached && nowMs - cached.checkedAtMs < this.listCacheTtlMs) {
+      const items = this.queryStoredPullRequests(options, {
+        dataOrigin: 'live_github',
+        prIds: cached.prIds,
+        limit,
+      });
+      return {
+        items,
+        checkedAt: new Date(cached.checkedAtMs).toISOString(),
+        dataOrigin: 'live_github',
+        stale: false,
+        latestUnconfirmed: false,
+        fallbackErrorCode: null,
+        scopeNote,
+      };
+    }
+
+    return this.deduplicateOperation(
+      `prs:${cacheKey}:${limit}:${Boolean(options.forceRefresh)}`,
+      async () => {
+        try {
+          const res = await this.githubClient.searchPullRequests({
+            language: options.language,
+            topic: options.topic,
+            query: options.query,
+            repos: options.repoFullName ? [options.repoFullName] : undefined,
+            state: options.state ?? 'open',
+            perPage: limit,
+            etag: cached?.etag ?? null,
+          });
+
+          if (res.notModified) {
+            const checkedAtMs = Date.parse(res.checkedAt);
+            this.listCache.set(cacheKey, {
+              checkedAtMs: Number.isNaN(checkedAtMs) ? nowMs : checkedAtMs,
+              etag: res.etag,
+              prIds: cached?.prIds,
+            });
+            if (cached?.prIds && cached.prIds.length > 0) {
+              this.touchPrsCheckedAt(cached.prIds, res.checkedAt);
+            }
+            const items = this.queryStoredPullRequests(options, {
+              dataOrigin: 'live_github',
+              prIds: cached?.prIds,
+              limit,
+            });
+            return {
+              items,
+              checkedAt: res.checkedAt,
+              dataOrigin: 'live_github',
+              stale: false,
+              latestUnconfirmed: false,
+              fallbackErrorCode: null,
+              scopeNote,
+            };
+          }
+
+          const prIds = res.items.map(item => item.id);
+          this.upsertLivePullRequests(res.items, res.checkedAt);
+          const checkedAtMs = Date.parse(res.checkedAt);
+          this.listCache.set(cacheKey, {
+            checkedAtMs: Number.isNaN(checkedAtMs) ? nowMs : checkedAtMs,
+            etag: res.etag,
+            prIds,
+          });
+
+          const items = this.queryStoredPullRequests(options, {
+            dataOrigin: 'live_github',
+            prIds,
+            limit,
+          });
+          return {
+            items,
+            checkedAt: res.checkedAt,
+            dataOrigin: 'live_github',
+            stale: false,
+            latestUnconfirmed: false,
+            fallbackErrorCode: null,
+            scopeNote,
+          };
+        } catch (err) {
+          const serviceErr = this.asExternalOrRateLimitError(err);
+          const fallbackLive = this.queryStoredPullRequests(options, {
+            dataOrigin: 'live_github',
+            limit,
+          });
+          if (fallbackLive.length > 0) {
+            return {
+              items: fallbackLive,
+              checkedAt: fallbackLive[0]!.checkedAt,
+              dataOrigin: 'live_github',
+              stale: true,
+              latestUnconfirmed: true,
+              fallbackErrorCode: serviceErr.code,
+              scopeNote: `${scopeNote} (캐시)`,
+            };
+          }
+
+          const fallbackSeed = this.queryStoredPullRequests(options, {
+            dataOrigin: 'seed_snapshot',
+            limit,
+          });
+          if (fallbackSeed.length > 0) {
+            return {
+              items: fallbackSeed,
+              checkedAt: fallbackSeed[0]!.checkedAt,
+              dataOrigin: 'seed_snapshot',
+              stale: true,
+              latestUnconfirmed: true,
+              fallbackErrorCode: serviceErr.code,
+              scopeNote: `${scopeNote} (캐시)`,
+            };
+          }
+
+          throw serviceErr;
+        }
+      },
+    );
+  }
+
+  /**
+   * Fetches full Pull Request detail (branch refs, diff stats, full markdown body)
+   * with 10-minute detail TTL, ETag 304, and stale/seed fallback.
+   */
+  async getPullRequestDetail(
+    prId: string,
+    options: { forceRefresh?: boolean } = {},
+  ): Promise<PullRequestDetailResult> {
+    const parsed = parsePullRequestId(prId);
+    const canonicalId = `${parsed.repoFullName}#${parsed.prNumber}`;
+    const existing = this.getStoredPullRequestView(canonicalId);
+    const nowMs = this.clock.now().getTime();
+
+    if (
+      !options.forceRefresh &&
+      existing &&
+      existing.dataOrigin === 'live_github' &&
+      existing.baseRef !== null &&
+      nowMs - Date.parse(existing.checkedAt) < this.detailCacheTtlMs
+    ) {
+      return {
+        pullRequest: existing,
+        stale: false,
+        latestUnconfirmed: false,
+        fallbackErrorCode: null,
+        statusNotice: null,
+      };
+    }
+
+    return this.deduplicateOperation(
+      `pr-detail:${canonicalId}:${Boolean(options.forceRefresh)}`,
+      async () => {
+        try {
+          const res = await this.githubClient.getPullRequest(
+            parsed.owner,
+            parsed.repo,
+            parsed.prNumber,
+            existing?.etag ?? null,
+          );
+
+          if (res.status === 'not_modified') {
+            if (existing) {
+              this.touchPrsCheckedAt([canonicalId], res.checkedAt, res.etag);
+              const updated = this.getStoredPullRequestView(canonicalId) ?? existing;
+              return {
+                pullRequest: updated,
+                stale: false,
+                latestUnconfirmed: false,
+                fallbackErrorCode: null,
+                statusNotice: null,
+              };
+            }
+            throw new ServiceError('NOT_FOUND', 'PR 상세 캐시를 찾을 수 없습니다.', 'prId');
+          }
+
+          if (res.status === 'deleted_or_inaccessible') {
+            if (existing) {
+              this.db.db
+                .prepare(`
+                  UPDATE external_pull_requests
+                  SET source_state = 'deleted_or_inaccessible',
+                      checked_at = ?,
+                      data_origin = 'live_github'
+                  WHERE id = ?
+                `)
+                .run(res.checkedAt, canonicalId);
+              const updated = this.getStoredPullRequestView(canonicalId)!;
+              return {
+                pullRequest: updated,
+                stale: false,
+                latestUnconfirmed: false,
+                fallbackErrorCode: null,
+                statusNotice: '이 PR은 삭제되었거나 접근할 수 없는 상태(404/410)입니다.',
+              };
+            }
+            throw new ServiceError(
+              'NOT_FOUND',
+              `PR(${canonicalId})을 찾을 수 없습니다 (${res.httpStatus}).`,
+              'prId',
+            );
+          }
+
+          this.upsertLivePullRequests([res.pullRequest], res.checkedAt, res.etag);
+          const updated = this.getStoredPullRequestView(canonicalId)!;
+          return {
+            pullRequest: updated,
+            stale: false,
+            latestUnconfirmed: false,
+            fallbackErrorCode: null,
+            statusNotice: null,
+          };
+        } catch (err) {
+          if (err instanceof ServiceError && (err.code === 'NOT_FOUND' || err.code === 'INVALID_INPUT')) {
+            throw err;
+          }
+          const serviceErr = this.asExternalOrRateLimitError(err);
+          if (existing) {
+            return {
+              pullRequest: existing,
+              stale: true,
+              latestUnconfirmed: true,
+              fallbackErrorCode: serviceErr.code,
+              statusNotice: '일시적으로 캐시된 PR 정보를 표시합니다.',
+            };
+          }
+          throw serviceErr;
+        }
+      },
+    );
+  }
+
+  /**
    * Periodically observes public GitHub popular repos and open contribution issues
    * using unauthenticated REST (ETag 304, singleflight, 403/429 cooldown) and
    * records live star counts into `repo_star_observations` for 7-day trend tracking.
@@ -1143,6 +1711,17 @@ export class DiscoveryService {
     });
   }
 
+  private buildPrsCacheKey(options: PullRequestsQuery): string {
+    return JSON.stringify({
+      kind: 'prs',
+      language: options.language?.trim().toLowerCase() ?? '',
+      topic: options.topic?.trim().toLowerCase() ?? '',
+      query: options.query?.trim().toLowerCase() ?? '',
+      repoFullName: options.repoFullName?.trim().toLowerCase() ?? '',
+      state: options.state ?? 'open',
+    });
+  }
+
   private deduplicateOperation<T>(key: string, fn: () => Promise<T>): Promise<T> {
     const existing = this.inFlightOperations.get(key) as Promise<T> | undefined;
     if (existing) return existing;
@@ -1237,13 +1816,14 @@ export class DiscoveryService {
 
       const upsertIssue = this.db.db.prepare(`
         INSERT INTO external_issues (
-          id, repo_full_name, issue_number, title, body_excerpt, labels_json,
+          id, repo_full_name, issue_number, title, body_excerpt, body_markdown, labels_json,
           source_url, source_state, assignees_json, linked_prs_json,
           recent_activity_at, checked_at, data_origin
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'live_github')
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'live_github')
         ON CONFLICT(id) DO UPDATE SET
           title = excluded.title,
           body_excerpt = excluded.body_excerpt,
+          body_markdown = excluded.body_markdown,
           labels_json = excluded.labels_json,
           source_url = excluded.source_url,
           source_state = excluded.source_state,
@@ -1291,6 +1871,7 @@ export class DiscoveryService {
           issue.issueNumber,
           issue.title,
           issue.bodyExcerpt,
+          issue.bodyMarkdown ?? issue.bodyExcerpt,
           JSON.stringify(issue.labels),
           issue.sourceUrl,
           issue.sourceState,
@@ -1299,6 +1880,143 @@ export class DiscoveryService {
           issue.recentActivityAt,
           checkedAt,
         );
+      }
+    });
+  }
+
+  private upsertLiveReadme(readme: GitHubReadmeItem, checkedAt: string, etag: string | null): void {
+    this.db.transaction(() => {
+      this.db.db
+        .prepare(`
+          INSERT OR IGNORE INTO opensource_repos (
+            full_name, source_url, language, topics_json, license_spdx,
+            stars_count, repo_created_at, size_tier, is_newborn,
+            checked_at, etag, data_origin, stale
+          ) VALUES (?, ?, NULL, '[]', NULL, NULL, NULL, 'unknown', NULL, ?, NULL, 'live_github', 0)
+        `)
+        .run(readme.repoFullName, `https://github.com/${readme.repoFullName}`, checkedAt);
+
+      this.db.db
+        .prepare(`
+          INSERT INTO repo_readmes (
+            repo_full_name, file_name, path, content_markdown, size_bytes,
+            source_url, etag, checked_at, data_origin
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'live_github')
+          ON CONFLICT(repo_full_name) DO UPDATE SET
+            file_name = excluded.file_name,
+            path = excluded.path,
+            content_markdown = excluded.content_markdown,
+            size_bytes = excluded.size_bytes,
+            source_url = excluded.source_url,
+            etag = excluded.etag,
+            checked_at = excluded.checked_at,
+            data_origin = 'live_github'
+        `)
+        .run(
+          readme.repoFullName,
+          readme.fileName,
+          readme.path,
+          readme.contentMarkdown,
+          readme.sizeBytes,
+          readme.sourceUrl,
+          etag,
+          checkedAt,
+        );
+    });
+  }
+
+  private upsertLivePullRequests(
+    prs: readonly GitHubPullRequestItem[],
+    checkedAt: string,
+    detailEtag: string | null = null,
+  ): void {
+    this.db.transaction(() => {
+      const insertMissingRepo = this.db.db.prepare(`
+        INSERT OR IGNORE INTO opensource_repos (
+          full_name, source_url, language, topics_json, license_spdx,
+          stars_count, repo_created_at, size_tier, is_newborn,
+          checked_at, etag, data_origin, stale
+        ) VALUES (?, ?, NULL, '[]', NULL, NULL, NULL, 'unknown', NULL, ?, NULL, 'live_github', 0)
+      `);
+
+      const upsertPr = this.db.db.prepare(`
+        INSERT INTO external_pull_requests (
+          id, repo_full_name, pr_number, title, body_markdown, body_excerpt,
+          labels_json, source_url, source_state, is_draft, author_login,
+          base_ref, head_ref, additions, deletions, changed_files,
+          recent_activity_at, etag, checked_at, data_origin
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'live_github')
+        ON CONFLICT(id) DO UPDATE SET
+          title = excluded.title,
+          body_markdown = CASE WHEN excluded.body_markdown != '' THEN excluded.body_markdown ELSE external_pull_requests.body_markdown END,
+          body_excerpt = CASE WHEN excluded.body_excerpt != '' THEN excluded.body_excerpt ELSE external_pull_requests.body_excerpt END,
+          labels_json = excluded.labels_json,
+          source_url = excluded.source_url,
+          source_state = excluded.source_state,
+          is_draft = excluded.is_draft,
+          author_login = COALESCE(excluded.author_login, external_pull_requests.author_login),
+          base_ref = COALESCE(excluded.base_ref, external_pull_requests.base_ref),
+          head_ref = COALESCE(excluded.head_ref, external_pull_requests.head_ref),
+          additions = COALESCE(excluded.additions, external_pull_requests.additions),
+          deletions = COALESCE(excluded.deletions, external_pull_requests.deletions),
+          changed_files = COALESCE(excluded.changed_files, external_pull_requests.changed_files),
+          recent_activity_at = COALESCE(excluded.recent_activity_at, external_pull_requests.recent_activity_at),
+          etag = COALESCE(excluded.etag, external_pull_requests.etag),
+          checked_at = excluded.checked_at,
+          data_origin = 'live_github'
+      `);
+
+      for (const pr of prs) {
+        insertMissingRepo.run(
+          pr.repoFullName,
+          `https://github.com/${pr.repoFullName}`,
+          checkedAt,
+        );
+        upsertPr.run(
+          pr.id,
+          pr.repoFullName,
+          pr.prNumber,
+          pr.title,
+          pr.bodyMarkdown,
+          pr.bodyExcerpt,
+          JSON.stringify(pr.labels),
+          pr.sourceUrl,
+          pr.sourceState,
+          pr.isDraft ? 1 : 0,
+          pr.authorLogin,
+          pr.baseRef,
+          pr.headRef,
+          pr.additions,
+          pr.deletions,
+          pr.changedFiles,
+          pr.recentActivityAt,
+          detailEtag,
+          checkedAt,
+        );
+      }
+    });
+  }
+
+  private touchReadmeCheckedAt(repoFullName: string, checkedAt: string, etag: string | null): void {
+    this.db.db
+      .prepare(`
+        UPDATE repo_readmes
+        SET checked_at = ?, etag = COALESCE(?, etag)
+        WHERE repo_full_name = ?
+      `)
+      .run(checkedAt, etag, repoFullName);
+  }
+
+  private touchPrsCheckedAt(prIds: readonly string[], checkedAt: string, etag: string | null = null): void {
+    if (prIds.length === 0) return;
+    const stmt = this.db.db.prepare(`
+      UPDATE external_pull_requests
+      SET checked_at = ?, etag = COALESCE(?, etag)
+      WHERE id = ?
+    `);
+    this.db.transaction(() => {
+      for (const id of prIds) {
+        stmt.run(checkedAt, etag, id);
       }
     });
   }
@@ -1391,6 +2109,7 @@ export class DiscoveryService {
       issueNumber: issueRow.issue_number,
       title: issueRow.title,
       bodyExcerpt: issueRow.body_excerpt,
+      bodyMarkdown: issueRow.body_markdown || issueRow.body_excerpt,
       labels: parseJsonStringArray(issueRow.labels_json),
       sourceUrl: issueRow.source_url,
       sourceState: issueRow.source_state,
@@ -1402,6 +2121,150 @@ export class DiscoveryService {
       untrustedContent: true,
       repo: this.buildRepoView(repoRow),
     };
+  }
+
+  private getStoredReadmeView(repoFullName: string): RepoReadmeView | null {
+    const row = this.db.db
+      .prepare(`SELECT * FROM repo_readmes WHERE repo_full_name = ?`)
+      .get(repoFullName) as ReadmeRow | undefined;
+    if (!row) return null;
+    return {
+      repoFullName: row.repo_full_name,
+      fileName: row.file_name,
+      path: row.path,
+      contentMarkdown: row.content_markdown,
+      sizeBytes: row.size_bytes,
+      sourceUrl: row.source_url,
+      etag: row.etag,
+      checkedAt: row.checked_at,
+      dataOrigin: row.data_origin,
+      untrustedContent: true,
+    };
+  }
+
+  private getStoredPullRequestView(prId: string): ExternalPullRequestView | null {
+    const row = this.db.db
+      .prepare(`SELECT * FROM external_pull_requests WHERE id = ?`)
+      .get(prId) as PullRequestRow | undefined;
+    if (!row) return null;
+    const repoRow = this.db.db
+      .prepare(`SELECT * FROM opensource_repos WHERE full_name = ?`)
+      .get(row.repo_full_name) as RepoRow | undefined;
+    return {
+      id: row.id,
+      repoFullName: row.repo_full_name,
+      prNumber: row.pr_number,
+      title: row.title,
+      bodyMarkdown: row.body_markdown || row.body_excerpt,
+      bodyExcerpt: row.body_excerpt,
+      labels: parseJsonStringArray(row.labels_json),
+      sourceUrl: row.source_url,
+      sourceState: row.source_state,
+      isDraft: row.is_draft === 1,
+      authorLogin: row.author_login,
+      baseRef: row.base_ref,
+      headRef: row.head_ref,
+      additions: row.additions,
+      deletions: row.deletions,
+      changedFiles: row.changed_files,
+      recentActivityAt: row.recent_activity_at,
+      etag: row.etag,
+      checkedAt: row.checked_at,
+      dataOrigin: row.data_origin,
+      untrustedContent: true,
+      repo: repoRow ? this.buildRepoView(repoRow) : null,
+    };
+  }
+
+  private queryStoredPullRequests(
+    options: PullRequestsQuery,
+    filter: { dataOrigin?: DataOrigin; prIds?: string[]; limit: number },
+  ): ExternalPullRequestView[] {
+    let rows = this.db.db
+      .prepare(`SELECT * FROM external_pull_requests WHERE source_state != 'deleted_or_inaccessible'`)
+      .all() as unknown as PullRequestRow[];
+
+    if (filter.dataOrigin) {
+      rows = rows.filter(r => r.data_origin === filter.dataOrigin);
+    }
+    if (filter.prIds !== undefined) {
+      if (filter.prIds.length === 0) return [];
+      const allowed = new Set(filter.prIds);
+      rows = rows.filter(r => allowed.has(r.id));
+    }
+    if (options.repoFullName) {
+      const targetRepo = options.repoFullName.trim().toLowerCase();
+      rows = rows.filter(r => r.repo_full_name.toLowerCase() === targetRepo);
+    }
+    if (options.state === 'open') {
+      rows = rows.filter(r => r.source_state === 'open');
+    } else if (options.state === 'closed') {
+      rows = rows.filter(r => r.source_state === 'closed' || r.source_state === 'merged');
+    }
+
+    const repoRows = this.db.db
+      .prepare(`SELECT * FROM opensource_repos`)
+      .all() as unknown as RepoRow[];
+    const repoMap = new Map<string, OpenSourceRepoView>();
+    for (const r of repoRows) {
+      repoMap.set(r.full_name, this.buildRepoView(r));
+    }
+
+    const lang = options.language?.trim().toLowerCase();
+    const topic = options.topic?.trim().toLowerCase();
+    const q = options.query?.trim().toLowerCase();
+
+    const views: ExternalPullRequestView[] = [];
+    for (const row of rows) {
+      const repo = repoMap.get(row.repo_full_name) ?? null;
+      const labels = parseJsonStringArray(row.labels_json);
+      if (lang && (repo?.language ?? '').toLowerCase() !== lang) continue;
+      if (
+        topic &&
+        !(repo?.topics.some(t => t.toLowerCase().includes(topic)) ?? false) &&
+        !labels.some(l => l.toLowerCase().includes(topic))
+      ) {
+        continue;
+      }
+      if (q) {
+        const hay = `${row.title} ${row.body_excerpt} ${row.repo_full_name} ${row.author_login ?? ''} ${labels.join(' ')}`.toLowerCase();
+        if (!hay.includes(q)) continue;
+      }
+
+      views.push({
+        id: row.id,
+        repoFullName: row.repo_full_name,
+        prNumber: row.pr_number,
+        title: row.title,
+        bodyMarkdown: row.body_markdown || row.body_excerpt,
+        bodyExcerpt: row.body_excerpt,
+        labels,
+        sourceUrl: row.source_url,
+        sourceState: row.source_state,
+        isDraft: row.is_draft === 1,
+        authorLogin: row.author_login,
+        baseRef: row.base_ref,
+        headRef: row.head_ref,
+        additions: row.additions,
+        deletions: row.deletions,
+        changedFiles: row.changed_files,
+        recentActivityAt: row.recent_activity_at,
+        etag: row.etag,
+        checkedAt: row.checked_at,
+        dataOrigin: row.data_origin,
+        untrustedContent: true,
+        repo,
+      });
+    }
+
+    views.sort((a, b) => {
+      const aActivity = a.recentActivityAt ?? '';
+      const bActivity = b.recentActivityAt ?? '';
+      if (bActivity !== aActivity) return bActivity.localeCompare(aActivity);
+      return a.id.localeCompare(b.id);
+    });
+
+    return views.slice(0, filter.limit);
   }
 
   private queryStoredRepos(
@@ -1503,6 +2366,7 @@ export class DiscoveryService {
         issueNumber: row.issue_number,
         title: row.title,
         bodyExcerpt: row.body_excerpt,
+        bodyMarkdown: row.body_markdown || row.body_excerpt,
         labels,
         sourceUrl: row.source_url,
         sourceState: row.source_state,
