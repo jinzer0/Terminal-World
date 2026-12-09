@@ -895,7 +895,7 @@ export function RecruitmentScreen({
                   label="상세보기"
                   primary
                   onClick={() => {
-                    const target = items[selectedIndex];
+                    const target = filteredItems[selectedIndex];
                     if (target) openDetailForItem(target.id, 'search');
                   }}
                 />
