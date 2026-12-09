@@ -13,6 +13,7 @@ import { inputActions } from '../../ui/Input.js';
 import { ConfirmDialog } from '../components/ConfirmDialog.js';
 import { MultilineInput } from '../components/MultilineInput.js';
 import type { ThemePalette } from '../components/Themes.js';
+import { formatKstShort } from '../design/format.js';
 import { ClickableBox } from '../design/pointer.js';
 import {
   ActionButton,
@@ -51,6 +52,7 @@ export interface AdminPanelScreenProps {
   active?: boolean;
   theme?: ThemePalette | TuiThemeId;
   tokens?: SemanticTokens;
+  resolveTargetSnippet?: (kind: ReportTargetKind, targetId: string) => string | null;
   onBack: () => void;
 }
 
@@ -184,6 +186,7 @@ export function AdminPanelScreen({
   active = true,
   theme,
   tokens: providedTokens,
+  resolveTargetSnippet,
   onBack,
 }: AdminPanelScreenProps) {
   const t = useMemo(() => resolveTokens(theme, providedTokens), [theme, providedTokens]);
@@ -569,6 +572,24 @@ export function AdminPanelScreen({
             maxWidth={innerWidth}
             valueColor={t.ink.ink2}
           />
+          {resolveTargetSnippet ? (() => {
+            const snippet = resolveTargetSnippet(reviewingReport.targetKind, reviewingReport.targetId);
+            return snippet ? (
+              <Box
+                flexDirection="column"
+                backgroundColor={t.noColor ? undefined : t.surface.card}
+                paddingX={1}
+                overflow="hidden"
+              >
+                <Text color={t.status.warning} bold wrap="truncate-end">
+                  신고 대상 원문 미리보기:
+                </Text>
+                <Text color={t.ink.ink1} wrap="truncate-end">
+                  {truncateByWidth(snippet.replace(/\s+/g, ' '), Math.max(16, innerWidth - 4))}
+                </Text>
+              </Box>
+            ) : null;
+          })() : null}
           <Box flexDirection="row" gap={1} overflow="hidden">
             <Text
               color={reviewFocus === 'outcome' ? t.accent.primary : t.ink.ink3}
@@ -689,7 +710,7 @@ export function AdminPanelScreen({
                   <KeyValueRow
                     tokens={t}
                     label="선택 신고"
-                    value={`${selectedReport.id} ${GLYPHS.dot} 접수 ${selectedReport.createdAt.slice(0, 19)}`}
+                    value={`${selectedReport.id} ${GLYPHS.dot} 접수 ${formatKstShort(selectedReport.createdAt)} KST`}
                     labelWidth={10}
                     maxWidth={innerWidth}
                     valueColor={t.ink.ink3}
@@ -740,7 +761,7 @@ export function AdminPanelScreen({
                         selected={actualIdx === deletionIdx}
                         primary={`[${d.targetKind}] ${d.targetId}`}
                         secondary={d.reason.replace(/\n/g, ' ')}
-                        right={`${d.adminNickname ?? '탈퇴/미상'} · ${d.deletedAt.slice(0, 10)}`}
+                        right={`${d.adminNickname ?? '탈퇴/미상'} · ${formatKstShort(d.deletedAt)}`}
                         width={innerWidth}
                         onClick={() => setDeletionIdx(actualIdx)}
                       />

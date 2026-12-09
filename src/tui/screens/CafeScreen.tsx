@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Box, Text, useInput, usePaste } from 'ink';
+import { Box, Text, useInput } from 'ink';
 import type { MemberRecord } from '../../core/auth-service.js';
 import type {
   BoardRecord,
@@ -10,6 +10,10 @@ import type {
 } from '../../core/board-service.js';
 import { ServiceError } from '../../core/errors.js';
 import { ConfirmDialog } from '../components/ConfirmDialog.js';
+import { MarkdownLineView } from '../components/MarkdownPreview.js';
+import { MultilineInput } from '../components/MultilineInput.js';
+import { TextInput } from '../components/TextInput.js';
+import { formatKstShort, wrapLinesByWidth } from '../design/format.js';
 import { ClickableBox, ModalBackdrop } from '../design/pointer.js';
 import {
   ActionButton,
@@ -23,17 +27,13 @@ import {
   PillTag,
 } from '../design/primitives.js';
 import {
-  displayWidth,
-  dropLastGrapheme,
   GLYPHS,
   LAYOUT,
   resolveDesignTokens,
-  sanitizeDisplayText,
-  sliceByWidth,
-  splitGraphemes,
   truncateByWidth,
   type TuiThemeId,
 } from '../design/tokens.js';
+import { buildRawMarkdownLines, parseMarkdownToLines } from '../markdown/parser.js';
 
 export interface CafeScreenProps {
   boardService: BoardService;
@@ -53,65 +53,6 @@ type CafeMode = 'boards' | 'posts' | 'detail' | 'createPost' | 'editPost' | 'cre
 type CafeConfirmAction =
   | { kind: 'deletePost'; postId: string; title: string }
   | { kind: 'deleteComment'; commentId: string; authorNickname: string };
-
-const CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]/gu;
-const MULTILINE_CONTROL_CHARS = /[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]/gu;
-
-function sanitizeSingleLineInput(raw: string): string {
-  return raw.replace(/\r\n?/g, ' ').replace(CONTROL_CHARS, '').normalize('NFC');
-}
-
-function sanitizeMultilineInput(raw: string): string {
-  return raw.replace(/\r\n?/g, '\n').replace(MULTILINE_CONTROL_CHARS, '').normalize('NFC');
-}
-
-function wrapLinesByWidth(raw: string, maxWidth: number): string[] {
-  const safe = sanitizeDisplayText(raw);
-  const budget = Math.max(4, maxWidth);
-  const out: string[] = [];
-  for (const paragraph of safe.replace(/\r\n?/g, '\n').split('\n')) {
-    if (!paragraph) {
-      out.push('');
-      continue;
-    }
-    let line = '';
-    let used = 0;
-    for (const seg of splitGraphemes(paragraph)) {
-      const w = displayWidth(seg);
-      if (used + w > budget && line) {
-        out.push(line);
-        line = seg;
-        used = w;
-      } else {
-        line += seg;
-        used += w;
-      }
-    }
-    out.push(line);
-  }
-  return out;
-}
-
-function tailByWidth(raw: string, maxWidth: number): string {
-  const safe = sanitizeDisplayText(raw);
-  if (maxWidth <= 0) return '';
-  if (displayWidth(safe) <= maxWidth) return safe;
-  if (maxWidth === 1) return '…';
-  const budget = maxWidth - 1;
-  const segments = splitGraphemes(safe);
-  let used = 0;
-  let keptCount = 0;
-  for (let i = segments.length - 1; i >= 0; i--) {
-    const w = displayWidth(segments[i]!);
-    if (used + w > budget) break;
-    used += w;
-    keptCount++;
-  }
-  const droppedWidth = segments
-    .slice(0, segments.length - keptCount)
-    .reduce((sum, seg) => sum + displayWidth(seg), 0);
-  return `…${sliceByWidth(safe, droppedWidth, budget)}`;
-}
 
 function formatError(err: unknown): string {
   if (err instanceof ServiceError) return err.message;
@@ -142,6 +83,10 @@ export function CafeScreen({
   const [hasMore, setHasMore] = useState(false);
   const [detail, setDetail] = useState<PostDetail | null>(null);
   const [detailBodyScroll, setDetailBodyScroll] = useState(0);
+  const [detailFocus, setDetailFocus] = useState<'body' | 'comments'>('comments');
+  const [detailViewMode, setDetailViewMode] = useState<'preview' | 'raw'>('preview');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searching, setSearching] = useState(false);
   const [commentIndex, setCommentIndex] = useState(0);
   const [confirmAction, setConfirmAction] = useState<CafeConfirmAction | null>(null);
   const [formField, setFormField] = useState<'title' | 'body'>('title');
@@ -229,45 +174,90 @@ export function CafeScreen({
     [currentMember],
   );
 
+  const filteredPosts = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return posts;
+    return posts.filter(
+      p =>
+        p.title.toLowerCase().includes(q) ||
+        p.authorNickname.toLowerCase().includes(q) ||
+        p.body.toLowerCase().includes(q),
+    );
+  }, [posts, searchQuery]);
+
   const hasBanner = Boolean(errorMessage || statusMessage);
-  const postsVisibleCount = Math.max(3, height - 5 - (hasBanner ? 1 : 0));
-  const postsWindow = computeScrollWindow(posts.length, postIndex, postsVisibleCount);
+  const postsVisibleCount = Math.max(3, height - 5 - (searching || searchQuery ? 1 : 0) - (hasBanner ? 1 : 0));
+  const postsWindow = computeScrollWindow(filteredPosts.length, postIndex, postsVisibleCount);
 
   const detailReadingWidth = Math.min(LAYOUT.maxReadingWidth, Math.max(20, width - 4));
   const detailContentHeight = Math.max(7, height - 5 - (hasBanner ? 1 : 0));
-  const detailBodyLines = useMemo(
-    () => (detail ? wrapLinesByWidth(detail.body, detailReadingWidth) : []),
-    [detail, detailReadingWidth],
-  );
-  const minCommentsHeight = detail && detail.comments.length === 0 ? 4 : 3;
+  const detailMdLines = useMemo(() => {
+    if (!detail) return [];
+    return detailViewMode === 'raw'
+      ? buildRawMarkdownLines(detail.body, detailReadingWidth)
+      : parseMarkdownToLines(detail.body, detailReadingWidth, { noColor: tokens.noColor });
+  }, [detail, detailReadingWidth, detailViewMode, tokens.noColor]);
+  const minCommentsHeight = detail && detail.comments.length === 0 ? 4 : 5;
   const maxDetailBodyLines = Math.max(
-    2,
+    3,
     Math.min(
-      detailBodyLines.length,
+      detailMdLines.length,
       detail && detail.comments.length === 0
         ? detailContentHeight - minCommentsHeight
-        : Math.max(2, Math.floor(detailContentHeight * 0.45)),
+        : Math.max(3, Math.floor(detailContentHeight * 0.48)),
     ),
   );
-  const detailBodyTruncated = detailBodyLines.length > maxDetailBodyLines;
-  const maxDetailBodyScroll = Math.max(0, detailBodyLines.length - maxDetailBodyLines);
+  const detailBodyTruncated = detailMdLines.length > maxDetailBodyLines;
+  const maxDetailBodyScroll = Math.max(0, detailMdLines.length - maxDetailBodyLines);
   const clampedBodyScroll = Math.max(0, Math.min(detailBodyScroll, maxDetailBodyScroll));
   const renderedBodyLines = detailBodyTruncated
-    ? detailBodyLines.slice(
+    ? detailMdLines.slice(
         clampedBodyScroll,
         clampedBodyScroll + Math.max(1, maxDetailBodyLines - 1),
       )
-    : detailBodyLines;
+    : detailMdLines;
   const actualBodyHeight = Math.max(
     1,
     renderedBodyLines.length + (detailBodyTruncated ? 1 : 0),
   );
-  const commentsVisibleCount = Math.max(3, detailContentHeight - actualBodyHeight);
-  const commentsWindow = computeScrollWindow(
-    detail?.comments.length ?? 0,
-    commentIndex,
-    commentsVisibleCount,
-  );
+  const commentsAreaHeight = Math.max(3, detailContentHeight - actualBodyHeight);
+  // Build wrapped multi-line visual rows for comments so long comments are fully readable!
+  const commentVisualRows = useMemo(() => {
+    if (!detail) return [];
+    const wrapW = Math.max(16, detailReadingWidth - 6);
+    const out: Array<
+      | { kind: 'hdr'; idx: number; key: string; author: string; time: string }
+      | { kind: 'line'; idx: number; key: string; text: string }
+    > = [];
+    detail.comments.forEach((c, idx) => {
+      out.push({
+        kind: 'hdr',
+        idx,
+        key: `ch:${c.id}`,
+        author: c.authorNickname,
+        time: formatKstShort(c.createdAt),
+      });
+      const wrapped = wrapLinesByWidth(c.body, wrapW);
+      wrapped.forEach((line, li) => {
+        out.push({ kind: 'line', idx, key: `cl:${c.id}:${li}`, text: line });
+      });
+    });
+    return out;
+  }, [detail, detailReadingWidth]);
+
+  const visibleCommentRows = useMemo(() => {
+    if (commentVisualRows.length <= commentsAreaHeight) return commentVisualRows;
+    let anchor = 0;
+    for (let i = 0; i < commentVisualRows.length; i++) {
+      if (commentVisualRows[i]!.idx === commentIndex) {
+        anchor = i;
+        break;
+      }
+    }
+    const maxStart = Math.max(0, commentVisualRows.length - commentsAreaHeight);
+    const start = Math.max(0, Math.min(anchor - 1, maxStart));
+    return commentVisualRows.slice(start, start + commentsAreaHeight);
+  }, [commentVisualRows, commentsAreaHeight, commentIndex]);
 
   const submitPostForm = useCallback(() => {
     if (!currentMember || !activeBoard) {
@@ -423,29 +413,6 @@ export function CafeScreen({
     [canDeleteComment, currentMember],
   );
 
-  usePaste(
-    pasted => {
-      if (mode === 'createPost' || mode === 'editPost') {
-        if (formField === 'title') {
-          const clean = sanitizeSingleLineInput(pasted);
-          if (clean) setDraftTitle(prev => prev + clean);
-        } else {
-          const clean = sanitizeMultilineInput(pasted);
-          if (clean) setDraftBody(prev => prev + clean);
-        }
-      } else if (mode === 'createComment') {
-        const clean = sanitizeMultilineInput(pasted);
-        if (clean) setDraftComment(prev => prev + clean);
-      }
-    },
-    {
-      isActive:
-        active &&
-        !confirmAction &&
-        (mode === 'createPost' || mode === 'editPost' || mode === 'createComment'),
-    },
-  );
-
   useInput(
     (input, key) => {
       if (mode === 'createPost' || mode === 'editPost') {
@@ -462,25 +429,6 @@ export function CafeScreen({
           submitPostForm();
           return;
         }
-        if (key.backspace || key.delete) {
-          if (formField === 'title') setDraftTitle(prev => dropLastGrapheme(prev));
-          else setDraftBody(prev => dropLastGrapheme(prev));
-          return;
-        }
-        if (key.return) {
-          if (formField === 'title') setFormField('body');
-          else setDraftBody(prev => `${prev}\n`);
-          return;
-        }
-        if (input && !key.ctrl && !key.meta) {
-          if (formField === 'title') {
-            const clean = sanitizeSingleLineInput(input);
-            if (clean) setDraftTitle(prev => prev + clean);
-          } else {
-            const clean = sanitizeMultilineInput(input);
-            if (clean) setDraftBody(prev => prev + clean);
-          }
-        }
         return;
       }
 
@@ -494,18 +442,6 @@ export function CafeScreen({
           submitCommentForm();
           return;
         }
-        if (key.backspace || key.delete) {
-          setDraftComment(prev => dropLastGrapheme(prev));
-          return;
-        }
-        if (key.return) {
-          setDraftComment(prev => `${prev}\n`);
-          return;
-        }
-        if (input && !key.ctrl && !key.meta) {
-          const clean = sanitizeMultilineInput(input);
-          if (clean) setDraftComment(prev => prev + clean);
-        }
         return;
       }
 
@@ -515,12 +451,29 @@ export function CafeScreen({
           if (activeBoard) loadPosts(activeBoard.id, null);
           return;
         }
+        if (key.tab) {
+          setDetailFocus(prev => (prev === 'body' ? 'comments' : 'body'));
+          return;
+        }
+        if (input === 'v') {
+          setDetailViewMode(prev => (prev === 'preview' ? 'raw' : 'preview'));
+          setDetailBodyScroll(0);
+          return;
+        }
         if (key.upArrow || input === 'k') {
-          setCommentIndex(prev => Math.max(0, prev - 1));
+          if (detailFocus === 'body') {
+            setDetailBodyScroll(prev => Math.max(0, prev - 1));
+          } else {
+            setCommentIndex(prev => Math.max(0, prev - 1));
+          }
           return;
         }
         if (key.downArrow || input === 'j') {
-          setCommentIndex(prev => Math.min(Math.max(0, detail.comments.length - 1), prev + 1));
+          if (detailFocus === 'body') {
+            setDetailBodyScroll(prev => Math.min(maxDetailBodyScroll, prev + 1));
+          } else {
+            setCommentIndex(prev => Math.min(Math.max(0, detail.comments.length - 1), prev + 1));
+          }
           return;
         }
         if (key.pageUp) {
@@ -572,9 +525,19 @@ export function CafeScreen({
       }
 
       if (mode === 'posts') {
+        if (searching) return;
         if (key.escape) {
+          if (searchQuery) {
+            setSearchQuery('');
+            setPostIndex(0);
+            return;
+          }
           setMode('boards');
           setErrorMessage('');
+          return;
+        }
+        if (input === '/') {
+          setSearching(true);
           return;
         }
         if (splitBoards && (key.tab || key.leftArrow || input === 'h')) {
@@ -587,11 +550,11 @@ export function CafeScreen({
           return;
         }
         if (key.downArrow || input === 'j') {
-          setPostIndex(prev => Math.min(Math.max(0, posts.length - 1), prev + 1));
+          setPostIndex(prev => Math.min(Math.max(0, filteredPosts.length - 1), prev + 1));
           return;
         }
         if (key.return) {
-          const target = posts[postIndex];
+          const target = filteredPosts[postIndex];
           if (!target) return;
           reloadDetail(target.id, true);
           setMode('detail');
@@ -675,15 +638,8 @@ export function CafeScreen({
   }
 
   const selectedComment = detail?.comments[commentIndex];
-  const formBodyHeight = Math.max(3, height - 8 - (hasBanner ? 1 : 0));
-  const formInnerWidth = Math.max(16, width - 8);
-  const postFormBodyLines = wrapLinesByWidth(
-    `${draftBody}${formField === 'body' ? '█' : ''}`,
-    formInnerWidth,
-  ).slice(-formBodyHeight);
-  const commentFormLines = wrapLinesByWidth(`${draftComment}█`, formInnerWidth).slice(
-    -Math.max(3, height - 6 - (hasBanner ? 1 : 0)),
-  );
+  const formBodyHeight = Math.max(4, height - 9 - (hasBanner ? 1 : 0));
+  const formInnerWidth = Math.max(24, width - 4);
 
   return (
     <Box flexDirection="column" width={width} height={height} overflow="hidden">
@@ -822,27 +778,52 @@ export function CafeScreen({
               <PillTag
                 tokens={tokens}
                 tone="accent"
-                label={`게시글 ${posts.length}건${hasMore ? '+' : ''}`}
+                label={`게시글 ${filteredPosts.length}건${hasMore ? '+' : ''}`}
               />
             </Box>
+            {searching || searchQuery ? (
+              <TextInput
+                value={searchQuery}
+                onChange={next => {
+                  setSearchQuery(next);
+                  setPostIndex(0);
+                }}
+                focused={active && searching && !confirmAction}
+                prefix="/ 검색: "
+                placeholder="제목, 작성자, 본문 키워드..."
+                rightHint="Enter 적용 · Esc 닫기"
+                width={(splitBoards ? width - boardRailWidth : width) - 4}
+                tokens={tokens}
+                onFocus={() => setSearching(true)}
+                onSubmit={() => setSearching(false)}
+                onEscape={() => {
+                  setSearching(false);
+                  if (!searchQuery.trim()) setSearchQuery('');
+                }}
+              />
+            ) : null}
             <ClickableBox
               flexDirection="column"
               height={postsVisibleCount}
               overflow="hidden"
               onWheel={dir => {
                 setPostIndex(prev =>
-                  Math.max(0, Math.min(Math.max(0, posts.length - 1), prev + dir)),
+                  Math.max(0, Math.min(Math.max(0, filteredPosts.length - 1), prev + dir)),
                 );
               }}
             >
-              {posts.length === 0 ? (
+              {filteredPosts.length === 0 ? (
                 <EmptyState
                   tokens={tokens}
-                  title="게시글이 없어요."
-                  hint="w 키를 눌러 첫 게시글을 작성해 보세요."
+                  title={searchQuery ? `"${searchQuery}" 검색 결과가 없어요.` : '게시글이 없어요.'}
+                  hint={
+                    searchQuery
+                      ? 'Esc 키로 검색 필터를 초기화할 수 있습니다.'
+                      : 'w 키를 눌러 첫 게시글을 작성해 보세요.'
+                  }
                 />
               ) : (
-                posts.slice(postsWindow.start, postsWindow.end).map((post, idx) => {
+                filteredPosts.slice(postsWindow.start, postsWindow.end).map((post, idx) => {
                   const actualIdx = postsWindow.start + idx;
                   return (
                     <ListRow
@@ -851,7 +832,7 @@ export function CafeScreen({
                       selected={actualIdx === postIndex}
                       primary={post.title}
                       secondary={`@${post.authorNickname}`}
-                      right={`댓글 ${post.commentCount}`}
+                      right={`댓글 ${post.commentCount} · ${formatKstShort(post.createdAt)}`}
                       width={(splitBoards ? width - boardRailWidth : width) - 4}
                       onClick={() => {
                         setPostIndex(actualIdx);
@@ -870,6 +851,13 @@ export function CafeScreen({
                 label="글쓰기"
                 primary
                 onClick={openCreatePost}
+              />
+              <ActionButton
+                tokens={tokens}
+                shortcut="/"
+                label="검색"
+                active={searching || Boolean(searchQuery)}
+                onClick={() => setSearching(true)}
               />
               {hasMore ? (
                 <ActionButton
@@ -907,18 +895,14 @@ export function CafeScreen({
         {mode === 'detail' && detail && (
           <Panel
             tokens={tokens}
-            title={truncateByWidth(detail.title, Math.max(20, width - 28))}
-            rightMeta={
-              detailBodyTruncated
-                ? `@${detail.authorNickname} · PgUp/PgDn 본문`
-                : `@${detail.authorNickname}`
-            }
+            title={truncateByWidth(detail.title, Math.max(20, width - 30))}
+            rightMeta={`@${detail.authorNickname} · ${detailViewMode === 'preview' ? 'MD' : 'Raw'} · Tab 영역`}
             focused
             flexGrow={1}
           >
             <Box justifyContent="space-between" overflow="hidden">
               <Text color={tokens.ink.ink3} wrap="truncate-end">
-                작성 시각: {detail.createdAt}
+                작성: {formatKstShort(detail.createdAt)} KST
               </Text>
               <Box flexDirection="row" gap={1} flexShrink={0}>
                 {activeBoard ? <PillTag tokens={tokens} tone="muted" label={activeBoard.name} /> : null}
@@ -926,42 +910,51 @@ export function CafeScreen({
               </Box>
             </Box>
             <Divider tokens={tokens} width={Math.max(20, detailReadingWidth)} />
-            <Box
+            <ClickableBox
               flexDirection="column"
               width={detailReadingWidth}
               height={actualBodyHeight}
               overflow="hidden"
+              onClick={() => setDetailFocus('body')}
+              onWheel={dir => {
+                setDetailBodyScroll(prev =>
+                  Math.max(0, Math.min(maxDetailBodyScroll, prev + dir)),
+                );
+              }}
             >
               {renderedBodyLines.map((line, i) => (
-                <Text key={clampedBodyScroll + i} color={tokens.ink.ink1} wrap="truncate-end">
-                  {line || ' '}
-                </Text>
+                <MarkdownLineView key={clampedBodyScroll + i} line={line} tokens={tokens} />
               ))}
               {detailBodyTruncated ? (
                 <Text color={tokens.ink.ink4} wrap="truncate-end">
                   … (본문 {clampedBodyScroll + 1}-
-                  {Math.min(detailBodyLines.length, clampedBodyScroll + renderedBodyLines.length)}/
-                  {detailBodyLines.length}줄 · PgUp/PgDn 스크롤)
+                  {Math.min(detailMdLines.length, clampedBodyScroll + renderedBodyLines.length)}/
+                  {detailMdLines.length}줄 · {detailFocus === 'body' ? '↑↓' : 'PgUp/PgDn'} 스크롤)
                 </Text>
               ) : null}
-            </Box>
+            </ClickableBox>
             <Box justifyContent="space-between" overflow="hidden">
               <Box flexDirection="row" gap={1}>
-                <Text bold color={tokens.ink.ink2}>
-                  댓글
+                <Text
+                  bold
+                  color={detailFocus === 'comments' ? tokens.accent.primary : tokens.ink.ink2}
+                >
+                  {detailFocus === 'comments' ? `${GLYPHS.accentBar} ` : '  '}댓글
                 </Text>
                 <PillTag tokens={tokens} tone="accent" label={`${detail.comments.length}개`} />
               </Box>
               {detail.comments.length > 0 ? (
                 <Text color={tokens.ink.ink4} wrap="truncate-end">
-                  ↑↓ 댓글 · {commentsWindow.positionLabel}
+                  Tab 본문/댓글 · {commentIndex + 1}/{detail.comments.length}
                 </Text>
               ) : null}
             </Box>
             <ClickableBox
               flexDirection="column"
-              height={commentsVisibleCount}
+              height={commentsAreaHeight}
+              width={detailReadingWidth}
               overflow="hidden"
+              onClick={() => setDetailFocus('comments')}
               onWheel={dir => {
                 setCommentIndex(prev =>
                   Math.max(0, Math.min(Math.max(0, detail.comments.length - 1), prev + dir)),
@@ -975,21 +968,59 @@ export function CafeScreen({
                   hint={currentMember ? 'c 키를 눌러 첫 댓글을 작성해 보세요.' : undefined}
                 />
               ) : (
-                detail.comments
-                  .slice(commentsWindow.start, commentsWindow.end)
-                  .map((comment, idx) => {
-                    const actualIdx = commentsWindow.start + idx;
+                visibleCommentRows.map(row => {
+                  const isSelected = detailFocus === 'comments' && row.idx === commentIndex;
+                  const bg =
+                    isSelected && !tokens.noColor ? tokens.surface.active : undefined;
+                  const lead = isSelected ? `${GLYPHS.accentBar} ` : '  ';
+                  if (row.kind === 'hdr') {
                     return (
-                      <ListRow
-                        key={comment.id}
-                        tokens={tokens}
-                        selected={actualIdx === commentIndex}
-                        primary={`@${comment.authorNickname}: ${comment.body.replace(/\s+/g, ' ')}`}
-                        width={width - 4}
-                        onClick={() => setCommentIndex(actualIdx)}
-                      />
+                      <ClickableBox
+                        key={row.key}
+                        flexDirection="row"
+                        justifyContent="space-between"
+                        width={detailReadingWidth}
+                        backgroundColor={bg}
+                        overflow="hidden"
+                        onClick={() => {
+                          setDetailFocus('comments');
+                          setCommentIndex(row.idx);
+                        }}
+                      >
+                        <Text
+                          bold
+                          inverse={isSelected && tokens.noColor}
+                          color={isSelected ? tokens.accent.primary : tokens.ink.ink2}
+                        >
+                          {lead}@{row.author}
+                        </Text>
+                        <Text color={tokens.ink.ink4}>{row.time}</Text>
+                      </ClickableBox>
                     );
-                  })
+                  }
+                  return (
+                    <ClickableBox
+                      key={row.key}
+                      flexDirection="row"
+                      width={detailReadingWidth}
+                      backgroundColor={bg}
+                      overflow="hidden"
+                      onClick={() => {
+                        setDetailFocus('comments');
+                        setCommentIndex(row.idx);
+                      }}
+                    >
+                      <Text
+                        color={isSelected ? tokens.ink.ink1 : tokens.ink.ink2}
+                        wrap="truncate-end"
+                      >
+                        {lead}
+                        {'  '}
+                        {row.text}
+                      </Text>
+                    </ClickableBox>
+                  );
+                })
               )}
             </ClickableBox>
             <Box flexDirection="row" gap={1} overflow="hidden">
@@ -999,6 +1030,15 @@ export function CafeScreen({
                 label="댓글 작성"
                 primary
                 onClick={openCreateComment}
+              />
+              <ActionButton
+                tokens={tokens}
+                shortcut="v"
+                label={detailViewMode === 'preview' ? 'Raw' : 'MD'}
+                onClick={() => {
+                  setDetailViewMode(prev => (prev === 'preview' ? 'raw' : 'preview'));
+                  setDetailBodyScroll(0);
+                }}
               />
               {canEditPost ? (
                 <ActionButton
@@ -1078,59 +1118,43 @@ export function CafeScreen({
           <Panel
             tokens={tokens}
             title={mode === 'createPost' ? '새 게시글 작성' : '게시글 수정'}
-            subtitle="편집 모드"
+            subtitle="편집 모드 (Markdown 지원)"
             focused
             flexGrow={1}
           >
-            <ClickableBox
-              onClick={() => setFormField('title')}
-              backgroundColor={
-                formField === 'title' && !tokens.noColor ? tokens.surface.active : undefined
-              }
-            >
-              <Text
-                color={formField === 'title' ? tokens.accent.primary : tokens.ink.ink2}
-                bold={formField === 'title'}
-                inverse={formField === 'title' && tokens.noColor}
-                wrap="truncate-end"
-              >
-                {formField === 'title' ? `${GLYPHS.pointer} ${GLYPHS.accentBar} ` : '    '}
-                제목: {tailByWidth(draftTitle, Math.max(12, width - 16))}
-                {formField === 'title' ? '█' : ''}
-              </Text>
-            </ClickableBox>
+            <Text color={formField === 'title' ? tokens.accent.primary : tokens.ink.ink3} bold={formField === 'title'}>
+              제목
+            </Text>
+            <TextInput
+              value={draftTitle}
+              onChange={setDraftTitle}
+              focused={active && !confirmAction && formField === 'title'}
+              placeholder="게시글 제목을 입력하세요"
+              maxLength={120}
+              showCounter
+              width={formInnerWidth}
+              tokens={tokens}
+              onFocus={() => setFormField('title')}
+              onSubmit={() => setFormField('body')}
+            />
             <Box marginTop={1} flexDirection="column">
-              <ClickableBox
-                onClick={() => setFormField('body')}
-                backgroundColor={
-                  formField === 'body' && !tokens.noColor ? tokens.surface.active : undefined
-                }
+              <Text
+                color={formField === 'body' ? tokens.accent.primary : tokens.ink.ink3}
+                bold={formField === 'body'}
               >
-                <Text
-                  color={formField === 'body' ? tokens.accent.primary : tokens.ink.ink2}
-                  bold={formField === 'body'}
-                  inverse={formField === 'body' && tokens.noColor}
-                >
-                  {formField === 'body' ? `${GLYPHS.pointer} ${GLYPHS.accentBar} ` : '    '}
-                  본문:
-                </Text>
-              </ClickableBox>
-              <Box
-                flexDirection="column"
-                height={formBodyHeight}
-                paddingLeft={4}
-                overflow="hidden"
-              >
-                {postFormBodyLines.map((line, i) => (
-                  <Text
-                    key={i}
-                    color={formField === 'body' ? tokens.ink.ink1 : tokens.ink.ink3}
-                    wrap="truncate-end"
-                  >
-                    {line || ' '}
-                  </Text>
-                ))}
-              </Box>
+                본문 (Enter 줄바꿈 · Ctrl+S 저장)
+              </Text>
+              <MultilineInput
+                value={draftBody}
+                onChange={setDraftBody}
+                focused={active && !confirmAction && formField === 'body'}
+                maxLength={5000}
+                visibleLines={formBodyHeight}
+                width={formInnerWidth}
+                tokens={tokens}
+                onFocus={() => setFormField('body')}
+                onSaveShortcut={submitPostForm}
+              />
             </Box>
             <Box marginTop={1} flexDirection="row" gap={1} overflow="hidden">
               <ActionButton
@@ -1161,21 +1185,19 @@ export function CafeScreen({
 
         {mode === 'createComment' && (
           <Panel tokens={tokens} title="댓글 작성" subtitle="편집 모드" focused flexGrow={1}>
-            <Text color={tokens.accent.primary} bold inverse={tokens.noColor}>
-              {GLYPHS.pointer} {GLYPHS.accentBar} 내용:
+            <Text color={tokens.accent.primary} bold>
+              댓글 내용 (Enter 줄바꿈 · Ctrl+S 저장)
             </Text>
-            <Box
-              flexDirection="column"
-              height={Math.max(3, height - 6 - (hasBanner ? 1 : 0))}
-              paddingLeft={4}
-              overflow="hidden"
-            >
-              {commentFormLines.map((line, i) => (
-                <Text key={i} color={tokens.ink.ink1} wrap="truncate-end">
-                  {line || ' '}
-                </Text>
-              ))}
-            </Box>
+            <MultilineInput
+              value={draftComment}
+              onChange={setDraftComment}
+              focused={active && !confirmAction}
+              maxLength={1000}
+              visibleLines={Math.max(4, height - 8 - (hasBanner ? 1 : 0))}
+              width={formInnerWidth}
+              tokens={tokens}
+              onSaveShortcut={submitCommentForm}
+            />
             <Box marginTop={1} flexDirection="row" gap={1} overflow="hidden">
               <PillButton
                 tokens={tokens}

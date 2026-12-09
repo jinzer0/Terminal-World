@@ -77,12 +77,15 @@ export const SPACE = {
 } as const;
 
 export const LAYOUT = {
-  minCols: 80,
-  minRows: 24,
+  minCols: 90,
+  minRows: 28,
+  recommendedCols: 120,
+  recommendedRows: 32,
   railWidth: 22,
   inspectorWidth: 28,
   splitThreshold: 88,
-  maxReadingWidth: 88,
+  maxReadingWidth: 96,
+  maxContentWidth: 160,
 } as const;
 
 export type TypographyRole = 'heading' | 'subheading' | 'body' | 'meta' | 'caption' | 'keycap';
@@ -548,9 +551,10 @@ export function padByWidth(raw: string, targetWidth: number): string {
   return clipped + ' '.repeat(targetWidth - w);
 }
 
-export type Breakpoint = 'narrow' | 'standard' | 'wide';
+export type Breakpoint = 'narrow' | 'standard' | 'wide' | 'ultrawide';
 
 export function resolveBreakpoint(columns: number): Breakpoint {
+  if (columns >= 160) return 'ultrawide';
   if (columns >= 130) return 'wide';
   if (columns >= 100) return 'standard';
   return 'narrow';

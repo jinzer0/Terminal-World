@@ -134,9 +134,19 @@ test('design tokens respect NO_COLOR, sanitize escapes, and truncate graphemes b
   assert.ok(clipped.endsWith('…'));
 
   // Responsive breakpoints & stage dimension calculation
+  assert.equal(resolveBreakpoint(180), 'ultrawide');
   assert.equal(resolveBreakpoint(140), 'wide');
   assert.equal(resolveBreakpoint(110), 'standard');
-  assert.equal(resolveBreakpoint(80), 'narrow');
+  assert.equal(resolveBreakpoint(90), 'narrow');
+
+  const ultraStage = computeStageDimensions(200, 40, {
+    railVisible: true,
+    inspectorVisible: true,
+    hasNotice: false,
+  });
+  assert.equal(ultraStage.bodyWidth, 160);
+  assert.equal(ultraStage.showRail, true);
+  assert.equal(ultraStage.showInspector, true);
 
   const wideStage = computeStageDimensions(140, 32, {
     railVisible: true,
@@ -146,14 +156,23 @@ test('design tokens respect NO_COLOR, sanitize escapes, and truncate graphemes b
   assert.equal(wideStage.showRail, true);
   assert.equal(wideStage.showInspector, true);
 
-  const narrowStage = computeStageDimensions(80, 24, {
+  const narrowStage = computeStageDimensions(90, 28, {
     railVisible: true,
     inspectorVisible: true,
     hasNotice: false,
   });
   assert.equal(narrowStage.showRail, false);
   assert.equal(narrowStage.showInspector, false);
-  assert.equal(narrowStage.stageWidth, 80);
+  assert.equal(narrowStage.stageWidth, 90);
+
+  const narrowDrawerStage = computeStageDimensions(90, 28, {
+    railVisible: true,
+    inspectorVisible: true,
+    hasNotice: false,
+    narrowDrawerOpen: true,
+  });
+  assert.equal(narrowDrawerStage.showRail, true);
+  assert.equal(narrowDrawerStage.stageWidth, 68);
 });
 
 test('Persistent Workbench renders SPACES rail, INSPECTOR, Ctrl+K palette, and 1-6 direct jump', async () => {
@@ -348,7 +367,7 @@ test('Command Palette persists theme to SQLite DB and RoofTop report flow create
   }
 });
 
-test('WorldApp renders cleanly without overflow at 80x24, 120x40, and 160x50 and guards logout with ConfirmDialog', async () => {
+test('WorldApp renders cleanly without overflow at 90x28, 120x40, 160x50, and 200x50 and guards logout with ConfirmDialog', async () => {
   const clock = new FakeClock('2026-12-08T10:00:00.000Z');
   const worldDb = new WorldDatabase({ dbPath: ':memory:' });
   const auth = new AuthService(worldDb, clock);
@@ -368,9 +387,10 @@ test('WorldApp renders cleanly without overflow at 80x24, 120x40, and 160x50 and
 
   try {
     for (const [cols, rows] of [
-      [80, 24],
+      [90, 28],
       [120, 40],
       [160, 50],
+      [200, 50],
     ] as const) {
       const term = createFakeTerminal(cols, rows);
       const input = createTerminalInput(term.stdin, {
@@ -414,7 +434,7 @@ test('WorldApp renders cleanly without overflow at 80x24, 120x40, and 160x50 and
           );
         }
 
-        if (cols === 80) {
+        if (cols === 90) {
           // Pressing 'L' opens Logout ConfirmDialog instead of logging out immediately
           term.clear();
           term.stdin.write('L');

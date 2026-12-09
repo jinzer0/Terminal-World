@@ -342,10 +342,10 @@ test('GuestbookService enforces permissions, archived space read-only create blo
   }
 });
 
-test('WorldApp switches between 120x30 2.5D map and 80x24 list fallback, and preserves state across <80x24 overlay', async () => {
+test('WorldApp switches between 120x32 cards and 90x28 list fallback, and preserves state across <90x28 overlay', async () => {
   const clock = new FakeClock('2026-11-28T03:00:00.000Z');
   const worldDb = new WorldDatabase({ dbPath: ':memory:' });
-  const term = createFakeTerminal(120, 30);
+  const term = createFakeTerminal(120, 32);
   const input = createTerminalInput(term.stdin, {
     mouse: false,
     onEnd: () => {},
@@ -404,28 +404,28 @@ test('WorldApp switches between 120x30 2.5D map and 80x24 list fallback, and pre
     await instance.waitUntilRenderFlush();
     assert.match(term.output(), /공간 카드/);
 
-    // Shrink to 80x24 -> auto-falls back to list mode
+    // Shrink to 90x28 -> auto-falls back to list mode
     term.clear();
-    term.stdout.columns = 80;
-    term.stdout.rows = 24;
+    term.stdout.columns = 90;
+    term.stdout.rows = 28;
     term.stdout.emit('resize');
     await delay(50);
     await instance.waitUntilRenderFlush();
     assert.match(term.output(), /목록 탐색/);
 
-    // Shrink below 80x24 -> resize overlay without losing viewer session
+    // Shrink below 90x28 -> resize overlay without losing viewer session
     term.clear();
-    term.stdout.columns = 60;
-    term.stdout.rows = 18;
+    term.stdout.columns = 76;
+    term.stdout.rows = 22;
     term.stdout.emit('resize');
     await delay(50);
     await instance.waitUntilRenderFlush();
-    assert.match(term.output(), /80×24 이상/);
+    assert.match(term.output(), /90×28 이상/);
 
-    // Grow back to 120x30 -> restores space card grid and viewer '@티유아이'
+    // Grow back to 120x32 -> restores space card grid and viewer '@티유아이'
     term.clear();
     term.stdout.columns = 120;
-    term.stdout.rows = 30;
+    term.stdout.rows = 32;
     term.stdout.emit('resize');
     await delay(50);
     await instance.waitUntilRenderFlush();
@@ -500,9 +500,9 @@ test('ssh2 server generates/reuses 0600 ed25519 host key, serves PTY Ink UI with
             await delay(150);
             assert.match(captured, /공간 카드/);
 
-            // Trigger SSH window-change resize to 80x24 -> auto list fallback!
+            // Trigger SSH window-change resize to 90x28 -> auto list fallback!
             captured = '';
-            stream.setWindow(24, 80, 0, 0);
+            stream.setWindow(28, 90, 0, 0);
             await delay(180);
             assert.match(captured, /목록 탐색/);
 

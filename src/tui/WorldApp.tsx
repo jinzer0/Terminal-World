@@ -37,6 +37,7 @@ import {
   getThemeSwatches,
   GLYPHS,
   isTuiThemeId,
+  LAYOUT,
   resolveBreakpoint,
   resolveDesignTokens,
   truncateByWidth,
@@ -46,6 +47,7 @@ import {
   type SemanticTokens,
   type TuiThemeId,
 } from './design/tokens.js';
+import { formatRelativeKst } from './design/format.js';
 import {
   computeStageDimensions,
   INSPECTOR_WIDTH,
@@ -156,7 +158,7 @@ const HudFocusTimer = memo(function HudFocusTimer({
 });
 
 export function resolveResponsiveDefaultMode(columns: number, rows: number): WorldViewMode {
-  return columns >= 100 && rows >= 26 ? 'cards' : 'list';
+  return columns >= 100 && rows >= LAYOUT.minRows ? 'cards' : 'list';
 }
 
 function getScreenBadge(screen: ActiveWorldScreen, viewMode: WorldViewMode): string {
@@ -206,6 +208,7 @@ export function WorldApp({
   const [screen, setScreen] = useState<ActiveWorldScreen>({ kind: 'world' });
   const [presenceTick, setPresenceTick] = useState(0);
   const [focusTick, setFocusTick] = useState(0);
+  const [chatTick, setChatTick] = useState(0);
   const [managedSessionId, setManagedSessionId] = useState<string | null>(null);
   const effectiveSessionId = sessionId ?? managedSessionId;
 
@@ -286,8 +289,8 @@ export function WorldApp({
       }
       if (
         viewer &&
-        columns >= 80 &&
-        rows >= 24 &&
+        columns >= LAYOUT.minCols &&
+        rows >= LAYOUT.minRows &&
         !pendingReport &&
         !logoutConfirmOpen &&
         key.ctrl &&
@@ -338,10 +341,12 @@ export function WorldApp({
   useEffect(() => {
     if (!realtimeHub) return;
     return realtimeHub.subscribeMany(
-      ['presence.changed', 'avatar.moved', 'session.ended', 'focus.changed'],
+      ['presence.changed', 'avatar.moved', 'session.ended', 'focus.changed', 'chat.message', 'chat.deleted'],
       event => {
         if (event.type === 'focus.changed') {
           setFocusTick(t => t + 1);
+        } else if (event.type === 'chat.message' || event.type === 'chat.deleted') {
+          setChatTick(t => t + 1);
         } else {
           setPresenceTick(t => t + 1);
         }
@@ -394,14 +399,14 @@ export function WorldApp({
     resolveResponsiveDefaultMode(columns, rows),
   );
   const prevTerminalBucketRef = useRef<'cards' | 'list'>(
-    columns >= 100 && rows >= 26 ? 'cards' : 'list',
+    columns >= 100 && rows >= LAYOUT.minRows ? 'cards' : 'list',
   );
   const [cursor, setCursor] = useState(0);
 
-  // Auto-fallback to list mode when terminal shrinks to 80x24, and restore cards when grown back
+  // Auto-fallback to list mode when terminal shrinks to narrow compact, and restore cards when grown back
   useEffect(() => {
-    if (columns < 80 || rows < 24) return;
-    const bucket: 'cards' | 'list' = columns >= 100 && rows >= 26 ? 'cards' : 'list';
+    if (columns < LAYOUT.minCols || rows < LAYOUT.minRows) return;
+    const bucket: 'cards' | 'list' = columns >= 100 && rows >= LAYOUT.minRows ? 'cards' : 'list';
     if (bucket !== prevTerminalBucketRef.current) {
       prevTerminalBucketRef.current = bucket;
       setViewMode(bucket);
@@ -420,13 +425,18 @@ export function WorldApp({
     [personalSpaces, viewer],
   );
 
+  const narrowDrawerOpen =
+    resolveBreakpoint(columns) === 'narrow' && railVisible && railFocused && screen.kind === 'world';
+
   const stageDims = computeStageDimensions(columns, rows, {
     railVisible,
     inspectorVisible: inspectorVisible && screen.kind === 'world',
     hasNotice: Boolean(statusNotice?.message),
+    narrowDrawerOpen,
   });
 
-  const gridCols = stageDims.stageWidth >= 84 ? 3 : stageDims.stageWidth >= 52 ? 2 : 1;
+  const gridCols =
+    stageDims.stageWidth >= 112 ? 4 : stageDims.stageWidth >= 82 ? 3 : stageDims.stageWidth >= 52 ? 2 : 1;
 
   const menuItems: ListEntryItem[] = useMemo(() => {
     const shortcuts: Record<string, string> = {
@@ -579,6 +589,34 @@ export function WorldApp({
     }
   };
 
+  const visitPersonalSpaceByNickname = (nickname: string) => {
+    const match = personalSpaces.find(ps => ps.nickname === nickname);
+    if (match) {
+      enterTarget({ kind: 'space', spaceId: match.spaceId });
+    } else {
+      setStatusNotice({ tone: 'info', message: `@${nickname}님의 공개 개인 공간을 찾을 수 없어요.` });
+    }
+  };
+
+  const resolveAdminTargetSnippet = (
+    targetKind: ReportTargetKind,
+    targetId: string,
+  ): string | null => {
+    try {
+      if (targetKind === 'post' && boardService) {
+        const post = boardService.getPost(targetId);
+        return `[${post.title}] ${post.body}`;
+      }
+      if (targetKind === 'chat' && chatService) {
+        const msg = chatService.listRecentMessages({ limit: 100 }).find(m => m.id === targetId);
+        return msg ? `@${msg.authorNickname}: ${msg.body}` : null;
+      }
+    } catch {
+      return null;
+    }
+    return null;
+  };
+
   const handleBackToWorld = () => {
     setScreen({ kind: 'world' });
     setStatusNotice(null);
@@ -622,7 +660,7 @@ export function WorldApp({
         id: 'space:cafe',
         shortcut: '2',
         label: '카페',
-        badge: '7',
+        badge: boardService ? `${boardService.listBoards().length}판` : undefined,
         active: screen.kind === 'space' && screen.spaceId === 'space:cafe',
         onActivate: () => enterTarget({ kind: 'space', spaceId: 'space:cafe' }),
       },
@@ -645,7 +683,7 @@ export function WorldApp({
         id: 'space:living',
         shortcut: '5',
         label: 'Living',
-        badge: effectiveOnlineSummary?.awayCount ? String(effectiveOnlineSummary.awayCount) : undefined,
+        badge: effectiveOnlineSummary?.awayCount ? `◐${effectiveOnlineSummary.awayCount}` : undefined,
         active: screen.kind === 'space' && screen.spaceId === 'space:living',
         onActivate: () => enterTarget({ kind: 'space', spaceId: 'space:living' }),
       },
@@ -823,7 +861,7 @@ export function WorldApp({
     return cmds;
   }, [railEntries, viewMode, railVisible, inspectorVisible, personalSpaces, viewer]);
 
-  const isTooSmall = columns < 80 || rows < 24;
+  const isTooSmall = columns < LAYOUT.minCols || rows < LAYOUT.minRows;
   const subscreenActive =
     !isTooSmall && !paletteOpen && !helpVisible && !pendingReport && !logoutConfirmOpen;
 
@@ -1069,77 +1107,101 @@ export function WorldApp({
     { isActive: isFallbackPublicPlaceholder },
   );
 
-  // Preserve state hooks above; render resize overlay when < 80x24 without unmounting state!
-  if (isTooSmall) {
+  const gateFocusCount = useMemo(() => {
+    void focusTick;
+    if (!focusService) return activeFocusSummary ? 1 : 0;
+    try {
+      return focusService.getDailyRanking().length;
+    } catch {
+      return activeFocusSummary ? 1 : 0;
+    }
+  }, [focusService, focusTick, activeFocusSummary]);
+
+  const tooSmallOverlay = (
+    <Box
+      flexDirection="column"
+      width={columns}
+      height={rows}
+      backgroundColor={tokens.surface.canvas}
+      paddingX={columns >= 36 ? 2 : 0}
+      justifyContent="center"
+      alignItems="center"
+      overflow="hidden"
+    >
+      <Text bold color={tokens.status.error} wrap="truncate-end">
+        {GLYPHS.cross} 터미널 창을 {LAYOUT.minCols}×{LAYOUT.minRows} 이상으로 키워 주세요
+      </Text>
+      <Text color={tokens.ink.ink1} wrap="truncate-end">
+        현재 {columns}×{rows} {GLYPHS.dot} 최소 {LAYOUT.minCols}×{LAYOUT.minRows} {GLYPHS.dot} 권장{' '}
+        {LAYOUT.recommendedCols}×{LAYOUT.recommendedRows}
+      </Text>
+      <Text color={tokens.ink.ink3} wrap="truncate-end">
+        작성 중인 초안과 현재 화면 상태는 유지됩니다 {GLYPHS.dot} Ctrl+C 종료
+      </Text>
+    </Box>
+  );
+
+  if (!viewer) {
     return (
       <Box
         flexDirection="column"
         width={columns}
         height={rows}
         backgroundColor={tokens.surface.canvas}
-        padding={1}
-        justifyContent="center"
+        overflow="hidden"
       >
-        <Panel tokens={tokens} variant="rounded" title="화면 크기 안내" focused paddingX={2} paddingY={1}>
-          <StatusBadge
+        {isTooSmall ? tooSmallOverlay : null}
+        <Box
+          display={isTooSmall ? 'none' : 'flex'}
+          flexDirection="column"
+          width={columns}
+          height={rows}
+          overflow="hidden"
+        >
+          <AuthGateScreen
+            authService={authService}
+            width={columns}
+            height={rows}
             tokens={tokens}
-            tone="error"
-            label="터미널 창을 80×24 이상으로 확대해 주세요"
+            onlineCount={effectiveOnlineSummary?.onlineCount ?? 0}
+            focusCount={gateFocusCount}
+            active={!isTooSmall}
+            onCycleTheme={cycleTheme}
+            onAuthenticated={member => {
+              setViewer({
+                isGuest: false,
+                memberId: member.id,
+                nickname: member.nickname,
+                role: member.role,
+              });
+              onAuthenticated?.(member);
+            }}
+            onGuestEnter={() => {
+              setViewer({
+                isGuest: true,
+                memberId: null,
+                nickname: '게스트',
+                role: 'guest',
+              });
+              onGuestEnter?.();
+            }}
+            onRecover={
+              onRecover ??
+              (accountLifecycleService
+                ? input => {
+                    const res = accountLifecycleService.recoverAccount({
+                      loginId: input.loginId,
+                      recoveryCode: input.recoveryCode,
+                      newPassword: input.newPassword,
+                    });
+                    return { recoveryCode: res.recoveryCode };
+                  }
+                : undefined)
+            }
+            onExit={onExit}
           />
-          <Text color={tokens.ink.ink1}>
-            현재 크기: {columns}×{rows} (권장 120×30 {GLYPHS.dot} 최소 80×24)
-          </Text>
-          <Text color={tokens.ink.ink3}>
-            작성 중인 초안과 현재 화면 상태는 유지됩니다 {GLYPHS.dot} Ctrl+C 종료
-          </Text>
-        </Panel>
+        </Box>
       </Box>
-    );
-  }
-
-  if (!viewer) {
-    return (
-      <AuthGateScreen
-        authService={authService}
-        width={columns}
-        height={rows}
-        tokens={tokens}
-        onlineCount={effectiveOnlineSummary?.onlineCount ?? 0}
-        focusCount={activeFocusSummary ? 1 : 0}
-        onCycleTheme={cycleTheme}
-        onAuthenticated={member => {
-          setViewer({
-            isGuest: false,
-            memberId: member.id,
-            nickname: member.nickname,
-            role: member.role,
-          });
-          onAuthenticated?.(member);
-        }}
-        onGuestEnter={() => {
-          setViewer({
-            isGuest: true,
-            memberId: null,
-            nickname: '게스트',
-            role: 'guest',
-          });
-          onGuestEnter?.();
-        }}
-        onRecover={
-          onRecover ??
-          (accountLifecycleService
-            ? input => {
-                const res = accountLifecycleService.recoverAccount({
-                  loginId: input.loginId,
-                  recoveryCode: input.recoveryCode,
-                  newPassword: input.newPassword,
-                });
-                return { recoveryCode: res.recoveryCode };
-              }
-            : undefined)
-        }
-        onExit={onExit}
-      />
     );
   }
 
@@ -1213,6 +1275,7 @@ export function WorldApp({
             width={stageDims.stageWidth}
             height={stageDims.stageHeight}
             active={subscreenActive}
+            onVisitPersonalSpace={visitPersonalSpaceByNickname}
             onBack={handleBackToWorld}
           />
         );
@@ -1257,6 +1320,20 @@ export function WorldApp({
       }
 
       if (screen.kind === 'space' && screen.spaceId === 'space:rooftop' && chatService) {
+        const rooftopParticipants = liveOverview
+          ? [
+              ...liveOverview.onlineMembers.map(m => ({
+                memberId: m.memberId,
+                nickname: m.nickname,
+                away: false,
+              })),
+              ...liveOverview.awayMembers.map(m => ({
+                memberId: m.memberId,
+                nickname: m.nickname,
+                away: true,
+              })),
+            ]
+          : undefined;
         return (
           <RoofTopScreen
             chatService={chatService}
@@ -1266,6 +1343,7 @@ export function WorldApp({
               nickname: viewer.nickname,
               role: viewer.role,
             }}
+            participants={rooftopParticipants}
             theme={activeTheme}
             width={stageDims.stageWidth}
             height={stageDims.stageHeight}
@@ -1296,6 +1374,7 @@ export function WorldApp({
             width={stageDims.stageWidth}
             height={stageDims.stageHeight}
             active={subscreenActive}
+            onVisitPersonalSpace={visitPersonalSpaceByNickname}
             onBack={handleBackToWorld}
           />
         );
@@ -1316,6 +1395,18 @@ export function WorldApp({
             width={stageDims.stageWidth}
             height={stageDims.stageHeight}
             active={subscreenActive}
+            onQuickStatus={
+              !viewer.isGuest && viewer.memberId
+                ? statusText => {
+                    try {
+                      profileService.updateProfile(viewer.memberId!, { currentStatus: statusText });
+                    } catch {
+                      // ignore status update error
+                    }
+                  }
+                : undefined
+            }
+            onVisitPersonalSpace={visitPersonalSpaceByNickname}
             onReturnToLobby={handleBackToWorld}
             onBack={handleBackToWorld}
           />
@@ -1380,6 +1471,7 @@ export function WorldApp({
             height={stageDims.stageHeight}
             theme={activeTheme}
             active={subscreenActive}
+            resolveTargetSnippet={resolveAdminTargetSnippet}
             onBack={handleBackToWorld}
           />
         );
@@ -1442,7 +1534,7 @@ export function WorldApp({
         Math.min(currentRow - Math.floor(visibleCardRows / 2), Math.max(0, totalRows - visibleCardRows)),
       );
       const endRow = Math.min(totalRows, startRow + visibleCardRows);
-      const cardWidth = Math.max(22, Math.floor((innerWidth - (gridCols - 1)) / gridCols));
+      const cardWidth = Math.min(38, Math.max(22, Math.floor((innerWidth - (gridCols - 1)) / gridCols)));
 
       const rowsToRender: Array<Array<{ item: ListEntryItem; index: number }>> = [];
       for (let r = startRow; r < endRow; r += 1) {
@@ -1464,6 +1556,7 @@ export function WorldApp({
         }
       })();
       const latestChat = (() => {
+        void chatTick;
         if (!chatService) return null;
         try {
           const msgs = chatService.listRecentMessages({ limit: 1 });
@@ -1570,7 +1663,7 @@ export function WorldApp({
                 <Text color={tokens.status.success}>{GLYPHS.online} 채팅 </Text>
                 {latestChat
                   ? truncateByWidth(
-                      `@${latestChat.authorNickname}: ${latestChat.body}`,
+                      `@${latestChat.authorNickname}: ${latestChat.body} (${formatRelativeKst(latestChat.sentAt)})`,
                       Math.max(16, innerWidth - 12),
                     )
                   : 'RoofTop에서 실시간 대화를 시작해 보세요 (4 RoofTop)'}
@@ -1726,8 +1819,10 @@ export function WorldApp({
     );
   };
 
-  // Overlay modal: Report Modal, Logout Confirm, Rounded Command Palette, or Rounded Help Sheet
-  const overlayNode = pendingReport ? (
+  // Overlay modal: TooSmall overlay (preserves mounted child state!), Report Modal, Logout Confirm, Command Palette, or Help Sheet
+  const overlayNode = isTooSmall ? (
+    tooSmallOverlay
+  ) : pendingReport ? (
     <ReportModal
       tokens={tokens}
       target={pendingReport}

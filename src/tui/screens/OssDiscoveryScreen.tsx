@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Box, Text, useInput, usePaste } from 'ink';
+import { Box, Text, useInput, usePaste, useStdout } from 'ink';
 import { KST_OFFSET_MS } from '../../core/clock.js';
 import type {
   ContributionIssuesResult,
@@ -30,7 +30,7 @@ import {
   TabBar,
   type TabBarItem,
 } from '../design/primitives.js';
-import { ClickableBox } from '../design/pointer.js';
+import { ClickableBox, copyToTerminalClipboard } from '../design/pointer.js';
 import {
   displayWidth,
   dropLastGrapheme,
@@ -70,7 +70,8 @@ type SelectedDetail =
   | { kind: 'pr'; data: PullRequestDetailResult };
 
 const CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]/gu;
-const SPLIT_VIEW_MIN_WIDTH = 108;
+const SPLIT_VIEW_MIN_WIDTH = 96;
+const QUICK_LANGS = ['TypeScript', 'Rust', 'Go', 'Python'] as const;
 
 const OSS_TABS: readonly TabBarItem[] = [
   {
@@ -517,6 +518,8 @@ export function OssDiscoveryScreen({
   const [detailScroll, setDetailScroll] = useState(0);
   const [loading, setLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
+  const [copyMessage, setCopyMessage] = useState('');
+  const { stdout } = useStdout();
 
   const loadCurrentTab = useCallback(
     async (tab: OssDiscoveryTab, forceRefresh = false) => {
@@ -737,6 +740,18 @@ export function OssDiscoveryScreen({
         if (input === 'v') {
           setViewMode(prev => (prev === 'preview' ? 'raw' : 'preview'));
           setDetailScroll(0);
+          return;
+        }
+        if (input === 'y') {
+          const url =
+            selectedDetail.kind === 'issue'
+              ? selectedDetail.data.issue.sourceUrl
+              : selectedDetail.kind === 'readme'
+                ? selectedDetail.data.readme.sourceUrl
+                : selectedDetail.data.pullRequest.sourceUrl;
+          if (url && copyToTerminalClipboard(stdout, url)) {
+            setCopyMessage(`원문 URL을 클립보드에 복사했어요: ${truncateByWidth(url, 48)}`);
+          }
           return;
         }
         if (input === 'p') {
@@ -1134,6 +1149,22 @@ export function OssDiscoveryScreen({
                   setDetailScroll(0);
                 }}
               />
+              <ActionButton
+                tokens={tokens}
+                shortcut="y"
+                label="URL 복사"
+                onClick={() => {
+                  const url =
+                    selectedDetail.kind === 'issue'
+                      ? selectedDetail.data.issue.sourceUrl
+                      : selectedDetail.kind === 'readme'
+                        ? selectedDetail.data.readme.sourceUrl
+                        : selectedDetail.data.pullRequest.sourceUrl;
+                  if (url && copyToTerminalClipboard(stdout, url)) {
+                    setCopyMessage(`원문 URL을 클립보드에 복사했어요: ${truncateByWidth(url, 48)}`);
+                  }
+                }}
+              />
               {selectedDetail.kind === 'issue' && linkedPrIdForCurrentIssue ? (
                 <ActionButton
                   tokens={tokens}
@@ -1225,13 +1256,32 @@ export function OssDiscoveryScreen({
                 label="갱신"
                 onClick={() => void loadCurrentTab(activeTab, true)}
               />
+              {width >= 96
+                ? QUICK_LANGS.map(lang => (
+                    <ActionButton
+                      key={lang}
+                      tokens={tokens}
+                      label={lang}
+                      active={languageFilter.toLowerCase() === lang.toLowerCase()}
+                      onClick={() =>
+                        setLanguageFilter(prev =>
+                          prev.toLowerCase() === lang.toLowerCase() ? '' : lang,
+                        )
+                      }
+                    />
+                  ))
+                : null}
               <ActionButton tokens={tokens} shortcut="Esc" label="복귀" onClick={onBack} />
             </>
           )}
         </Box>
       </Panel>
 
-      {showErrorBanner ? <NoticeBanner tokens={tokens} tone="error" message={errorMessage} /> : null}
+      {showErrorBanner ? (
+        <NoticeBanner tokens={tokens} tone="error" message={errorMessage} />
+      ) : copyMessage ? (
+        <NoticeBanner tokens={tokens} tone="success" message={copyMessage} />
+      ) : null}
     </Box>
   );
 }

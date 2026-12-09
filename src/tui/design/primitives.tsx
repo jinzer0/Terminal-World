@@ -188,11 +188,13 @@ export function SpaceCard({
         ) : null}
       </Box>
 
-      <Box justifyContent="space-between">
-        <Text color={selected ? tokens.accent.primary : tokens.ink.ink4} wrap="truncate-end">
-          {selected ? `${GLYPHS.accentBar} Enter 입장` : isRounded ? '클릭 · Enter' : '  Enter'}
-        </Text>
-      </Box>
+      {selected ? (
+        <Box justifyContent="space-between">
+          <Text color={tokens.accent.primary} wrap="truncate-end">
+            {GLYPHS.accentBar} Enter 입장
+          </Text>
+        </Box>
+      ) : null}
     </ClickableBox>
   );
 }
