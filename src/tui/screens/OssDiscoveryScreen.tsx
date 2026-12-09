@@ -6,10 +6,15 @@ import type {
   DiscoveryService,
   ExplainIssueResult,
   ExternalIssueView,
+  ExternalPullRequestView,
   OpenSourceRepoView,
   PopularReposResult,
+  PullRequestDetailResult,
+  PullRequestsResult,
+  RepoReadmeResult,
 } from '../../core/discovery-service.js';
 import { ServiceError } from '../../core/errors.js';
+import { MarkdownLineView } from '../components/MarkdownPreview.js';
 import {
   ActionButton,
   computeScrollWindow,
@@ -38,8 +43,13 @@ import {
   type SemanticTokens,
   type TuiThemeId,
 } from '../design/tokens.js';
+import {
+  buildRawMarkdownLines,
+  parseMarkdownToLines,
+  type RenderedMarkdownLine,
+} from '../markdown/parser.js';
 
-export type OssDiscoveryTab = 'issues' | 'popular';
+export type OssDiscoveryTab = 'issues' | 'popular' | 'prs';
 
 export interface OssDiscoveryScreenProps {
   discoveryService: DiscoveryService;
@@ -52,8 +62,15 @@ export interface OssDiscoveryScreenProps {
 }
 
 type FilterField = 'language' | 'topic' | 'query';
+type MarkdownViewMode = 'preview' | 'raw';
+
+type SelectedDetail =
+  | { kind: 'issue'; data: ExplainIssueResult }
+  | { kind: 'readme'; repo: OpenSourceRepoView; data: RepoReadmeResult }
+  | { kind: 'pr'; data: PullRequestDetailResult };
 
 const CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]/gu;
+const SPLIT_VIEW_MIN_WIDTH = 108;
 
 const OSS_TABS: readonly TabBarItem[] = [
   {
@@ -67,6 +84,12 @@ const OSS_TABS: readonly TabBarItem[] = [
     shortcut: '2',
     label: '인기 저장소',
     compactLabel: '인기 저장소',
+  },
+  {
+    id: 'prs',
+    shortcut: '3',
+    label: 'PR 탐색',
+    compactLabel: 'PR 탐색',
   },
 ];
 
@@ -91,6 +114,21 @@ function formatKstShort(iso: string): string {
   const hh = String(kst.getUTCHours()).padStart(2, '0');
   const min = String(kst.getUTCMinutes()).padStart(2, '0');
   return `${mm}-${dd} ${hh}:${min}`;
+}
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  return `${(bytes / 1024).toFixed(1)} KB`;
+}
+
+function resolveLinkedPrId(repoFullName: string, rawRef: string): string | null {
+  const trimmed = rawRef.trim();
+  if (/^[^/\s#]+\/[^/\s#]+#\d+$/.test(trimmed)) return trimmed;
+  const numMatch = /^#?(\d+)$/.exec(trimmed);
+  if (numMatch?.[1]) return `${repoFullName}#${numMatch[1]}`;
+  const urlMatch = /github\.com\/([^/\s]+\/[^/\s]+)\/pull\/(\d+)/.exec(trimmed);
+  if (urlMatch?.[1] && urlMatch?.[2]) return `${urlMatch[1]}#${urlMatch[2]}`;
+  return null;
 }
 
 function wrapTextToWidth(raw: string, maxWidth: number): string[] {
@@ -153,7 +191,8 @@ type DetailLine =
   | { kind: 'notice'; message: string }
   | { kind: 'text'; text: string; color?: string }
   | { kind: 'spacer' }
-  | { kind: 'card'; text: string; color?: string; bold?: boolean };
+  | { kind: 'card'; text: string; color?: string; bold?: boolean }
+  | { kind: 'md'; line: RenderedMarkdownLine };
 
 function fitDetailPillTags(tags: readonly DetailTag[], maxBudget: number): DetailTag[] {
   if (tags.length === 0) return [];
@@ -176,10 +215,27 @@ function fitDetailPillTags(tags: readonly DetailTag[], maxBudget: number): Detai
   return out;
 }
 
-function buildDetailLines(
+function appendMarkdownSection(
+  lines: DetailLine[],
+  markdown: string,
+  innerWidth: number,
+  viewMode: MarkdownViewMode,
+  noColor: boolean,
+): void {
+  const rendered =
+    viewMode === 'raw'
+      ? buildRawMarkdownLines(markdown, innerWidth)
+      : parseMarkdownToLines(markdown, innerWidth, { noColor });
+  for (const mdLine of rendered) {
+    lines.push({ kind: 'md', line: mdLine });
+  }
+}
+
+function buildIssueDetailLines(
   detail: ExplainIssueResult,
   tokens: SemanticTokens,
   innerWidth: number,
+  viewMode: MarkdownViewMode,
 ): DetailLine[] {
   const { issue, explanation } = detail;
   const lines: DetailLine[] = [];
@@ -191,7 +247,7 @@ function buildDetailLines(
   lines.push({
     kind: 'kv',
     label: '상태/확인',
-    value: `${issue.sourceState} · ${formatKstShort(issue.checkedAt)}`,
+    value: `${issue.sourceState} · ${formatKstShort(issue.checkedAt)} · ${viewMode === 'preview' ? 'MD Preview' : 'Raw MD'}`,
     valueColor: issue.sourceState === 'open' ? tokens.status.success : tokens.status.warning,
   });
   lines.push({
@@ -231,13 +287,13 @@ function buildDetailLines(
   }
 
   lines.push({ kind: 'spacer' });
-  const bodyWrapped = wrapTextToWidth(
-    `본문 발췌: ${issue.bodyExcerpt || '(본문 없음)'}`,
+  appendMarkdownSection(
+    lines,
+    issue.bodyMarkdown || issue.bodyExcerpt || '(본문 없음)',
     innerWidth,
+    viewMode,
+    tokens.noColor,
   );
-  for (const row of bodyWrapped) {
-    lines.push({ kind: 'text', text: row, color: tokens.fg.primary });
-  }
 
   lines.push({ kind: 'spacer' });
   const cardTextWidth = Math.max(12, innerWidth - 2);
@@ -277,8 +333,7 @@ function buildDetailLines(
     }
   } else {
     const unavailableText = `요약 없음: ${
-      explanation.unavailableReason ??
-      '원문 URL에서 직접 확인해 주세요.'
+      explanation.unavailableReason ?? '원문 URL에서 직접 확인해 주세요.'
     }`;
     for (const row of wrapTextToWidth(unavailableText, cardTextWidth)) {
       lines.push({ kind: 'card', text: row, color: tokens.status.error });
@@ -291,6 +346,143 @@ function buildDetailLines(
   )) {
     lines.push({ kind: 'card', text: row, color: tokens.ink.ink3 });
   }
+
+  return lines;
+}
+
+function buildReadmeDetailLines(
+  repo: OpenSourceRepoView,
+  result: RepoReadmeResult,
+  tokens: SemanticTokens,
+  innerWidth: number,
+  viewMode: MarkdownViewMode,
+): DetailLine[] {
+  const { readme } = result;
+  const lines: DetailLine[] = [];
+
+  lines.push({
+    kind: 'heading',
+    text: truncateByWidth(`${repo.fullName} — ${readme.fileName}`, innerWidth),
+  });
+  lines.push({
+    kind: 'kv',
+    label: '파일/모드',
+    value: `${readme.path} (${formatBytes(readme.sizeBytes)}) · ${viewMode === 'preview' ? 'MD Preview' : 'Raw MD'}`,
+    valueColor: tokens.accent.primary,
+  });
+  lines.push({
+    kind: 'kv',
+    label: '저장소',
+    value: `★ ${repo.starsCount ?? '미확인'} · ${repo.sizeTierLabel} · ${repo.licenseSpdx ?? '미확인'} · ${repo.trend7dLabel}`,
+  });
+  lines.push({
+    kind: 'kv',
+    label: '원문 URL',
+    value: readme.sourceUrl,
+    valueColor: tokens.accent.secondary,
+  });
+
+  const tags: DetailTag[] = [];
+  if (repo.language) tags.push({ text: repo.language, tone: 'accent' });
+  for (const topic of repo.topics.slice(0, 6)) {
+    tags.push({ text: topic, tone: 'muted' });
+  }
+  if (tags.length > 0) {
+    lines.push({ kind: 'tags', label: '언어/태그', tags });
+  }
+
+  if (result.statusNotice) {
+    lines.push({ kind: 'notice', message: result.statusNotice });
+  }
+
+  lines.push({ kind: 'spacer' });
+  appendMarkdownSection(
+    lines,
+    readme.contentMarkdown || '(README 내용이 비어 있습니다.)',
+    innerWidth,
+    viewMode,
+    tokens.noColor,
+  );
+
+  return lines;
+}
+
+function buildPrDetailLines(
+  result: PullRequestDetailResult,
+  tokens: SemanticTokens,
+  innerWidth: number,
+  viewMode: MarkdownViewMode,
+): DetailLine[] {
+  const { pullRequest: pr } = result;
+  const lines: DetailLine[] = [];
+
+  lines.push({
+    kind: 'heading',
+    text: truncateByWidth(`PR ${pr.id} — ${pr.title}`, innerWidth),
+  });
+
+  const stateBadge = pr.isDraft ? 'DRAFT' : pr.sourceState.toUpperCase();
+  const stateColor =
+    pr.sourceState === 'merged'
+      ? tokens.accent.secondary
+      : pr.isDraft
+        ? tokens.status.warning
+        : pr.sourceState === 'open'
+          ? tokens.status.success
+          : tokens.status.error;
+  lines.push({
+    kind: 'kv',
+    label: '상태/모드',
+    value: `${stateBadge} · 작성자 ${pr.authorLogin ? `@${pr.authorLogin}` : '미확인'} · ${viewMode === 'preview' ? 'MD Preview' : 'Raw MD'}`,
+    valueColor: stateColor,
+  });
+
+  if (pr.baseRef || pr.headRef) {
+    lines.push({
+      kind: 'kv',
+      label: '브랜치',
+      value: `${pr.baseRef ?? '?'} ← ${pr.headRef ?? '?'}`,
+      valueColor: tokens.accent.primary,
+    });
+  }
+
+  if (pr.additions !== null || pr.deletions !== null || pr.changedFiles !== null) {
+    lines.push({
+      kind: 'kv',
+      label: '변경량',
+      value: `+${pr.additions ?? 0} / -${pr.deletions ?? 0} · ${pr.changedFiles ?? 0} files`,
+      valueColor: tokens.status.success,
+    });
+  }
+
+  lines.push({
+    kind: 'kv',
+    label: '원문 URL',
+    value: pr.sourceUrl,
+    valueColor: tokens.accent.secondary,
+  });
+
+  const tags: DetailTag[] = [];
+  if (pr.repo?.language) tags.push({ text: pr.repo.language, tone: 'accent' });
+  for (const label of pr.labels) {
+    tags.push({ text: label, tone: 'muted' });
+  }
+  if (tags.length > 0) {
+    lines.push({ kind: 'tags', label: '언어/라벨', tags });
+  }
+
+  if (result.statusNotice) {
+    lines.push({ kind: 'notice', message: result.statusNotice });
+  }
+
+  lines.push({ kind: 'spacer' });
+  appendMarkdownSection(
+    lines,
+    pr.bodyMarkdown || pr.bodyExcerpt || '(PR 본문 없음)',
+    innerWidth,
+    viewMode,
+    tokens.noColor,
+  );
 
   return lines;
 }
@@ -309,15 +501,19 @@ export function OssDiscoveryScreen({
   const [languageFilter, setLanguageFilter] = useState('');
   const [topicFilter, setTopicFilter] = useState('');
   const [queryFilter, setQueryFilter] = useState('');
+  const [repoScopeFilter, setRepoScopeFilter] = useState('');
   const [editingField, setEditingField] = useState<FilterField | null>(null);
   const [draftInput, setDraftInput] = useState('');
 
   const [issuesResult, setIssuesResult] = useState<ContributionIssuesResult | null>(null);
   const [popularResult, setPopularResult] = useState<PopularReposResult | null>(null);
+  const [prsResult, setPrsResult] = useState<PullRequestsResult | null>(null);
   const [issueCursor, setIssueCursor] = useState(0);
   const [repoCursor, setRepoCursor] = useState(0);
+  const [prCursor, setPrCursor] = useState(0);
 
-  const [selectedDetail, setSelectedDetail] = useState<ExplainIssueResult | null>(null);
+  const [selectedDetail, setSelectedDetail] = useState<SelectedDetail | null>(null);
+  const [viewMode, setViewMode] = useState<MarkdownViewMode>('preview');
   const [detailScroll, setDetailScroll] = useState(0);
   const [loading, setLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
@@ -337,7 +533,7 @@ export function OssDiscoveryScreen({
           });
           setIssuesResult(res);
           setIssueCursor(prev => Math.max(0, Math.min(prev, Math.max(0, res.items.length - 1))));
-        } else {
+        } else if (tab === 'popular') {
           const res = await discoveryService.listPopularRepos({
             language: languageFilter || undefined,
             topic: topicFilter || undefined,
@@ -347,6 +543,18 @@ export function OssDiscoveryScreen({
           });
           setPopularResult(res);
           setRepoCursor(prev => Math.max(0, Math.min(prev, Math.max(0, res.items.length - 1))));
+        } else {
+          const res = await discoveryService.searchPullRequests({
+            language: languageFilter || undefined,
+            topic: topicFilter || undefined,
+            query: queryFilter || undefined,
+            repoFullName: repoScopeFilter || undefined,
+            state: 'all',
+            limit: 15,
+            forceRefresh,
+          });
+          setPrsResult(res);
+          setPrCursor(prev => Math.max(0, Math.min(prev, Math.max(0, res.items.length - 1))));
         }
       } catch (err) {
         setErrorMessage(formatError(err));
@@ -354,7 +562,7 @@ export function OssDiscoveryScreen({
         setLoading(false);
       }
     },
-    [discoveryService, languageFilter, topicFilter, queryFilter],
+    [discoveryService, languageFilter, topicFilter, queryFilter, repoScopeFilter],
   );
 
   useEffect(() => {
@@ -362,7 +570,7 @@ export function OssDiscoveryScreen({
   }, [activeTab, loadCurrentTab]);
 
   const openIssueDetail = useCallback(
-    async (issue: ExternalIssueView, forceRefresh = false) => {
+    async (issue: ExternalIssueView) => {
       setLoading(true);
       setErrorMessage('');
       try {
@@ -372,12 +580,10 @@ export function OssDiscoveryScreen({
             topic: topicFilter || undefined,
             query: queryFilter || undefined,
           },
-          forceRefresh,
+          forceRefresh: false,
         });
-        setSelectedDetail(res);
-        if (!forceRefresh) {
-          setDetailScroll(0);
-        }
+        setSelectedDetail({ kind: 'issue', data: res });
+        setDetailScroll(0);
       } catch (err) {
         setErrorMessage(formatError(err));
       } finally {
@@ -387,8 +593,47 @@ export function OssDiscoveryScreen({
     [discoveryService, languageFilter, topicFilter, queryFilter],
   );
 
+  const openRepoReadme = useCallback(
+    async (repo: OpenSourceRepoView) => {
+      setLoading(true);
+      setErrorMessage('');
+      try {
+        const res = await discoveryService.getRepoReadme(repo.fullName, { forceRefresh: false });
+        setSelectedDetail({ kind: 'readme', repo, data: res });
+        setDetailScroll(0);
+      } catch (err) {
+        setErrorMessage(formatError(err));
+      } finally {
+        setLoading(false);
+      }
+    },
+    [discoveryService],
+  );
+
+  const openPullRequestDetail = useCallback(
+    async (prId: string) => {
+      setLoading(true);
+      setErrorMessage('');
+      try {
+        const res = await discoveryService.getPullRequestDetail(prId, { forceRefresh: false });
+        setSelectedDetail({ kind: 'pr', data: res });
+        setDetailScroll(0);
+      } catch (err) {
+        setErrorMessage(formatError(err));
+      } finally {
+        setLoading(false);
+      }
+    },
+    [discoveryService],
+  );
+
   const innerWidth = Math.max(24, width - 2);
-  const activeMeta = activeTab === 'issues' ? issuesResult : popularResult;
+  const isSplitView = Boolean(selectedDetail) && width >= SPLIT_VIEW_MIN_WIDTH;
+  const splitListWidth = isSplitView ? Math.max(34, Math.floor(innerWidth * 0.38)) : innerWidth;
+  const splitDetailWidth = isSplitView ? Math.max(36, innerWidth - splitListWidth - 3) : innerWidth;
+
+  const activeMeta =
+    activeTab === 'issues' ? issuesResult : activeTab === 'popular' ? popularResult : prsResult;
   const hasCurrentContent = Boolean(selectedDetail || activeMeta);
   const showStaleBanner =
     !selectedDetail && Boolean(activeMeta && (activeMeta.stale || activeMeta.latestUnconfirmed));
@@ -400,16 +645,28 @@ export function OssDiscoveryScreen({
   const staleRows = showStaleBanner ? 1 : 0;
   const loadingBannerRows = showLoadingBanner ? 1 : 0;
   const errorBannerRows = showErrorBanner ? 1 : 0;
-  // Panel title (1) + headerRows + Divider (1) + editingRows + staleRows + loadingBannerRows + ActionBar (1) + errorBannerRows
   const bodyHeight = Math.max(
     4,
     height - (3 + headerRows + editingRows + staleRows + loadingBannerRows + errorBannerRows),
   );
 
-  const detailLines = useMemo(
-    () => (selectedDetail ? buildDetailLines(selectedDetail, tokens, innerWidth) : []),
-    [selectedDetail, tokens, innerWidth],
-  );
+  const detailLines = useMemo(() => {
+    if (!selectedDetail) return [];
+    if (selectedDetail.kind === 'issue') {
+      return buildIssueDetailLines(selectedDetail.data, tokens, splitDetailWidth, viewMode);
+    }
+    if (selectedDetail.kind === 'readme') {
+      return buildReadmeDetailLines(
+        selectedDetail.repo,
+        selectedDetail.data,
+        tokens,
+        splitDetailWidth,
+        viewMode,
+      );
+    }
+    return buildPrDetailLines(selectedDetail.data, tokens, splitDetailWidth, viewMode);
+  }, [selectedDetail, tokens, splitDetailWidth, viewMode]);
+
   const maxDetailScroll = Math.max(0, detailLines.length - bodyHeight);
 
   useEffect(() => {
@@ -427,9 +684,20 @@ export function OssDiscoveryScreen({
 
   const issueItems = issuesResult?.items ?? [];
   const repoItems = popularResult?.items ?? [];
+  const prItems = prsResult?.items ?? [];
   const listAreaRows = Math.max(2, bodyHeight - 1);
   const visibleIssuesCount = Math.max(1, Math.floor(listAreaRows / 2));
   const visibleReposCount = Math.max(1, listAreaRows);
+  const visiblePrsCount = Math.max(1, Math.floor(listAreaRows / 2));
+
+  const linkedPrIdForCurrentIssue = useMemo(() => {
+    if (!selectedDetail || selectedDetail.kind !== 'issue') return null;
+    for (const ref of selectedDetail.data.issue.linkedPrs) {
+      const resolved = resolveLinkedPrId(selectedDetail.data.issue.repoFullName, ref);
+      if (resolved) return resolved;
+    }
+    return null;
+  }, [selectedDetail]);
 
   useInput(
     (input, key) => {
@@ -466,9 +734,24 @@ export function OssDiscoveryScreen({
           setErrorMessage('');
           return;
         }
-        if (input === 'r') {
-          void openIssueDetail(selectedDetail.issue, true);
+        if (input === 'v') {
+          setViewMode(prev => (prev === 'preview' ? 'raw' : 'preview'));
+          setDetailScroll(0);
           return;
+        }
+        if (input === 'p') {
+          if (selectedDetail.kind === 'issue' && linkedPrIdForCurrentIssue) {
+            setActiveTab('prs');
+            void openPullRequestDetail(linkedPrIdForCurrentIssue);
+            return;
+          }
+          if (selectedDetail.kind === 'readme') {
+            setRepoScopeFilter(selectedDetail.repo.fullName);
+            setSelectedDetail(null);
+            setDetailScroll(0);
+            setActiveTab('prs');
+            return;
+          }
         }
         const pageStep = Math.max(1, bodyHeight - 2);
         if (key.upArrow || input === 'k') {
@@ -494,10 +777,13 @@ export function OssDiscoveryScreen({
         return;
       }
 
-      if (key.tab || input === '1' || input === '2') {
+      if (key.tab || input === '1' || input === '2' || input === '3') {
         if (input === '1') setActiveTab('issues');
         else if (input === '2') setActiveTab('popular');
-        else setActiveTab(prev => (prev === 'issues' ? 'popular' : 'issues'));
+        else if (input === '3') setActiveTab('prs');
+        else {
+          setActiveTab(prev => (prev === 'issues' ? 'popular' : prev === 'popular' ? 'prs' : 'issues'));
+        }
         return;
       }
 
@@ -524,6 +810,7 @@ export function OssDiscoveryScreen({
         setLanguageFilter('');
         setTopicFilter('');
         setQueryFilter('');
+        setRepoScopeFilter('');
         return;
       }
 
@@ -546,9 +833,9 @@ export function OssDiscoveryScreen({
           return;
         }
         if (key.return && issueItems[issueCursor]) {
-          void openIssueDetail(issueItems[issueCursor]!, false);
+          void openIssueDetail(issueItems[issueCursor]!);
         }
-      } else {
+      } else if (activeTab === 'popular') {
         const maxIdx = Math.max(0, repoItems.length - 1);
         if (key.upArrow || input === 'k') {
           setRepoCursor(prev => Math.max(0, prev - 1));
@@ -564,6 +851,31 @@ export function OssDiscoveryScreen({
         }
         if (key.pageDown) {
           setRepoCursor(prev => Math.min(maxIdx, prev + visibleReposCount));
+          return;
+        }
+        if (key.return && repoItems[repoCursor]) {
+          void openRepoReadme(repoItems[repoCursor]!);
+        }
+      } else {
+        const maxIdx = Math.max(0, prItems.length - 1);
+        if (key.upArrow || input === 'k') {
+          setPrCursor(prev => Math.max(0, prev - 1));
+          return;
+        }
+        if (key.downArrow || input === 'j') {
+          setPrCursor(prev => Math.min(maxIdx, prev + 1));
+          return;
+        }
+        if (key.pageUp) {
+          setPrCursor(prev => Math.max(0, prev - visiblePrsCount));
+          return;
+        }
+        if (key.pageDown) {
+          setPrCursor(prev => Math.min(maxIdx, prev + visiblePrsCount));
+          return;
+        }
+        if (key.return && prItems[prCursor]) {
+          void openPullRequestDetail(prItems[prCursor]!.id);
         }
       }
     },
@@ -572,6 +884,7 @@ export function OssDiscoveryScreen({
 
   const issueWindow = computeScrollWindow(issueItems.length, issueCursor, visibleIssuesCount);
   const repoWindow = computeScrollWindow(repoItems.length, repoCursor, visibleReposCount);
+  const prWindow = computeScrollWindow(prItems.length, prCursor, visiblePrsCount);
 
   const clampedDetailScroll = Math.max(0, Math.min(detailScroll, maxDetailScroll));
   const detailStartLine = detailLines.length === 0 ? 0 : clampedDetailScroll + 1;
@@ -582,19 +895,89 @@ export function OssDiscoveryScreen({
       ? `${detailStartLine}-${detailEndLine}/${detailLines.length}${detailArrows ? ` ${detailArrows}` : ''}`
       : `${detailLines.length}/${detailLines.length}`;
 
-  const filterSummary = `언어:[${languageFilter || '전체'}] 태그:[${topicFilter || '전체'}] 검색:[${queryFilter || '없음'}]`;
+  const filterSummary = `${
+    repoScopeFilter && activeTab === 'prs' ? `저장소:[${repoScopeFilter}] ` : ''
+  }언어:[${languageFilter || '전체'}] 태그:[${topicFilter || '전체'}] 검색:[${queryFilter || '없음'}]`;
 
-  const rightMeta = selectedDetail
-    ? `${originLabel(selectedDetail.issue.dataOrigin)} · ${detailPositionLabel}`
+  const selectedOrigin = selectedDetail
+    ? selectedDetail.kind === 'issue'
+      ? selectedDetail.data.issue.dataOrigin
+      : selectedDetail.kind === 'readme'
+        ? selectedDetail.data.readme.dataOrigin
+        : selectedDetail.data.pullRequest.dataOrigin
+    : null;
+
+  const rightMeta = selectedDetail && selectedOrigin
+    ? `${originLabel(selectedOrigin)} · ${viewMode === 'preview' ? 'Preview' : 'Raw'} · ${detailPositionLabel}`
     : activeMeta
       ? `${originLabel(activeMeta.dataOrigin)} · ${formatKstShort(activeMeta.checkedAt)}${
           activeTab === 'issues' && issueItems.length > 0
             ? ` · ${issueWindow.positionLabel}`
             : activeTab === 'popular' && repoItems.length > 0
               ? ` · ${repoWindow.positionLabel}`
-              : ''
+              : activeTab === 'prs' && prItems.length > 0
+                ? ` · ${prWindow.positionLabel}`
+                : ''
         }`
       : undefined;
+
+  const renderListPane = (paneWidth: number) => {
+    if (activeTab === 'issues') {
+      return (
+        <IssuesTabPane
+          result={issuesResult}
+          cursor={issueCursor}
+          scrollWindow={issueWindow}
+          tokens={tokens}
+          width={paneWidth}
+          onSelectIssue={(idx, issue) => {
+            setIssueCursor(idx);
+            void openIssueDetail(issue);
+          }}
+          onWheel={dir => {
+            if (issueItems.length === 0) return;
+            setIssueCursor(prev => Math.max(0, Math.min(issueItems.length - 1, prev + dir)));
+          }}
+        />
+      );
+    }
+    if (activeTab === 'popular') {
+      return (
+        <PopularReposTabPane
+          result={popularResult}
+          cursor={repoCursor}
+          scrollWindow={repoWindow}
+          tokens={tokens}
+          width={paneWidth}
+          onSelectRepo={(idx, repo) => {
+            setRepoCursor(idx);
+            void openRepoReadme(repo);
+          }}
+          onWheel={dir => {
+            if (repoItems.length === 0) return;
+            setRepoCursor(prev => Math.max(0, Math.min(repoItems.length - 1, prev + dir)));
+          }}
+        />
+      );
+    }
+    return (
+      <PullRequestsTabPane
+        result={prsResult}
+        cursor={prCursor}
+        scrollWindow={prWindow}
+        tokens={tokens}
+        width={paneWidth}
+        onSelectPr={(idx, pr) => {
+          setPrCursor(idx);
+          void openPullRequestDetail(pr.id);
+        }}
+        onWheel={dir => {
+          if (prItems.length === 0) return;
+          setPrCursor(prev => Math.max(0, Math.min(prItems.length - 1, prev + dir)));
+        }}
+      />
+    );
+  };
 
   return (
     <Box flexDirection="column" width={width} height={height} overflow="hidden">
@@ -620,7 +1003,7 @@ export function OssDiscoveryScreen({
             />
             <Box flexShrink={0}>
               <Text color={tokens.ink.ink3} wrap="truncate-end">
-                {truncateByWidth(filterSummary, Math.max(16, innerWidth - 54))}
+                {truncateByWidth(filterSummary, Math.max(16, innerWidth - 62))}
               </Text>
             </Box>
           </Box>
@@ -697,8 +1080,33 @@ export function OssDiscoveryScreen({
               detail={errorMessage}
               hint="r 키로 다시 시도하거나 Esc 키로 복귀하세요."
             />
+          ) : selectedDetail && isSplitView ? (
+            <Box flexDirection="row" height={bodyHeight} overflow="hidden">
+              <Box width={splitListWidth} flexDirection="column" overflow="hidden">
+                {renderListPane(splitListWidth)}
+              </Box>
+              <Box width={3} flexDirection="column" alignItems="center" overflow="hidden">
+                {Array.from({ length: bodyHeight }, (_, i) => (
+                  <Text key={i} color={tokens.border.subtle}>
+                    {GLYPHS.hairlineV}
+                  </Text>
+                ))}
+              </Box>
+              <Box width={splitDetailWidth} flexDirection="column" overflow="hidden">
+                <DetailDocumentPane
+                  lines={detailLines}
+                  scrollOffset={clampedDetailScroll}
+                  visibleHeight={bodyHeight}
+                  tokens={tokens}
+                  innerWidth={splitDetailWidth}
+                  onWheel={dir => {
+                    setDetailScroll(prev => Math.max(0, Math.min(maxDetailScroll, prev + dir * 2)));
+                  }}
+                />
+              </Box>
+            </Box>
           ) : selectedDetail ? (
-            <IssueDetailPane
+            <DetailDocumentPane
               lines={detailLines}
               scrollOffset={clampedDetailScroll}
               visibleHeight={bodyHeight}
@@ -708,35 +1116,8 @@ export function OssDiscoveryScreen({
                 setDetailScroll(prev => Math.max(0, Math.min(maxDetailScroll, prev + dir * 2)));
               }}
             />
-          ) : activeTab === 'issues' ? (
-            <IssuesTabPane
-              result={issuesResult}
-              cursor={issueCursor}
-              scrollWindow={issueWindow}
-              tokens={tokens}
-              width={innerWidth}
-              onSelectIssue={(idx, issue) => {
-                setIssueCursor(idx);
-                void openIssueDetail(issue);
-              }}
-              onWheel={dir => {
-                if (issueItems.length === 0) return;
-                setIssueCursor(prev => Math.max(0, Math.min(issueItems.length - 1, prev + dir)));
-              }}
-            />
           ) : (
-            <PopularReposTabPane
-              result={popularResult}
-              cursor={repoCursor}
-              scrollWindow={repoWindow}
-              tokens={tokens}
-              width={innerWidth}
-              onSelectRepo={idx => setRepoCursor(idx)}
-              onWheel={dir => {
-                if (repoItems.length === 0) return;
-                setRepoCursor(prev => Math.max(0, Math.min(repoItems.length - 1, prev + dir)));
-              }}
-            />
+            renderListPane(innerWidth)
           )}
         </Box>
 
@@ -745,10 +1126,38 @@ export function OssDiscoveryScreen({
             <>
               <ActionButton
                 tokens={tokens}
-                shortcut="r"
-                label="원문 재검증"
-                onClick={() => void openIssueDetail(selectedDetail.issue, true)}
+                shortcut="v"
+                label={viewMode === 'preview' ? 'Raw MD' : 'MD Preview'}
+                active={viewMode === 'preview'}
+                onClick={() => {
+                  setViewMode(prev => (prev === 'preview' ? 'raw' : 'preview'));
+                  setDetailScroll(0);
+                }}
               />
+              {selectedDetail.kind === 'issue' && linkedPrIdForCurrentIssue ? (
+                <ActionButton
+                  tokens={tokens}
+                  shortcut="p"
+                  label="연결 PR"
+                  onClick={() => {
+                    setActiveTab('prs');
+                    void openPullRequestDetail(linkedPrIdForCurrentIssue);
+                  }}
+                />
+              ) : null}
+              {selectedDetail.kind === 'readme' ? (
+                <ActionButton
+                  tokens={tokens}
+                  shortcut="p"
+                  label="저장소 PR"
+                  onClick={() => {
+                    setRepoScopeFilter(selectedDetail.repo.fullName);
+                    setSelectedDetail(null);
+                    setDetailScroll(0);
+                    setActiveTab('prs');
+                  }}
+                />
+              ) : null}
               <ActionButton
                 tokens={tokens}
                 shortcut="Esc"
@@ -807,6 +1216,7 @@ export function OssDiscoveryScreen({
                   setLanguageFilter('');
                   setTopicFilter('');
                   setQueryFilter('');
+                  setRepoScopeFilter('');
                 }}
               />
               <ActionButton
@@ -847,7 +1257,7 @@ function IssuesTabPane({
   return (
     <ClickableBox flexDirection="column" flexGrow={1} overflow="hidden" onWheel={onWheel}>
       <Text color={tokens.fg.muted} wrap="truncate-end">
-        {result?.selectionPolicyNote ?? '최근 트렌딩 저장소'}
+        {result?.selectionPolicyNote ?? '최근 트렌딩 저장소'} · Enter: 이슈 Markdown 보기
       </Text>
       {items.length === 0 ? (
         <EmptyState tokens={tokens} title="조건에 맞는 열린 기여 이슈가 없습니다." />
@@ -891,14 +1301,14 @@ function PopularReposTabPane({
   scrollWindow: ReturnType<typeof computeScrollWindow>;
   tokens: SemanticTokens;
   width: number;
-  onSelectRepo?: (idx: number) => void;
+  onSelectRepo?: (idx: number, repo: OpenSourceRepoView) => void;
   onWheel?: (direction: -1 | 1) => void;
 }) {
   const items: OpenSourceRepoView[] = result?.items ?? [];
   return (
     <ClickableBox flexDirection="column" flexGrow={1} overflow="hidden" onWheel={onWheel}>
       <Text color={tokens.fg.muted} wrap="truncate-end">
-        {result?.scopeNote ?? '누적 스타 기준 저장소'}
+        {result?.scopeNote ?? '누적 스타 기준 저장소'} · Enter: README.md 프리뷰
       </Text>
       {items.length === 0 ? (
         <EmptyState tokens={tokens} title="조건에 맞는 공개 저장소가 없습니다." />
@@ -914,7 +1324,7 @@ function PopularReposTabPane({
               secondary={`${repo.language ?? '미확인'} · ${repo.licenseSpdx ?? '미확인'}`}
               right={`${repo.sizeTierLabel} · ${repo.trend7dLabel}`}
               width={width}
-              onClick={() => onSelectRepo?.(actualIdx)}
+              onClick={() => onSelectRepo?.(actualIdx, repo)}
             />
           );
         })
@@ -923,7 +1333,63 @@ function PopularReposTabPane({
   );
 }
 
-function IssueDetailPane({
+function PullRequestsTabPane({
+  result,
+  cursor,
+  scrollWindow,
+  tokens,
+  width,
+  onSelectPr,
+  onWheel,
+}: {
+  result: PullRequestsResult | null;
+  cursor: number;
+  scrollWindow: ReturnType<typeof computeScrollWindow>;
+  tokens: SemanticTokens;
+  width: number;
+  onSelectPr?: (idx: number, pr: ExternalPullRequestView) => void;
+  onWheel?: (direction: -1 | 1) => void;
+}) {
+  const items = result?.items ?? [];
+  return (
+    <ClickableBox flexDirection="column" flexGrow={1} overflow="hidden" onWheel={onWheel}>
+      <Text color={tokens.fg.muted} wrap="truncate-end">
+        {result?.scopeNote ?? '공개 GitHub Pull Requests'} · Enter: PR 본문 프리뷰
+      </Text>
+      {items.length === 0 ? (
+        <EmptyState tokens={tokens} title="조건에 맞는 Pull Request가 없습니다." />
+      ) : (
+        items.slice(scrollWindow.start, scrollWindow.end).map((pr, idx) => {
+          const actualIdx = scrollWindow.start + idx;
+          const selected = actualIdx === cursor;
+          const stateLabel = pr.isDraft ? 'DRAFT' : pr.sourceState.toUpperCase();
+          const diffPart =
+            pr.additions !== null && pr.deletions !== null
+              ? `+${pr.additions} -${pr.deletions}`
+              : pr.repo?.language ?? 'PR';
+          return (
+            <Box key={pr.id} flexDirection="column">
+              <ListRow
+                tokens={tokens}
+                selected={selected}
+                primary={`[${stateLabel}] ${pr.id} — ${pr.title}`}
+                right={diffPart}
+                width={width}
+                onClick={() => onSelectPr?.(actualIdx, pr)}
+              />
+              <Text color={tokens.fg.muted} wrap="truncate-end">
+                {'    '}작성자: {pr.authorLogin ? `@${pr.authorLogin}` : '미확인'} {GLYPHS.dot}{' '}
+                라벨: {pr.labels.join(', ') || '없음'}
+              </Text>
+            </Box>
+          );
+        })
+      )}
+    </ClickableBox>
+  );
+}
+
+function DetailDocumentPane({
   lines,
   scrollOffset,
   visibleHeight,
@@ -944,6 +1410,9 @@ function IssueDetailPane({
     <ClickableBox flexDirection="column" flexGrow={1} overflow="hidden" onWheel={onWheel}>
       {visible.map((line, idx) => {
         const key = `${scrollOffset + idx}-${line.kind}`;
+        if (line.kind === 'md') {
+          return <MarkdownLineView key={key} line={line.line} tokens={tokens} />;
+        }
         if (line.kind === 'heading') {
           return (
             <Text key={key} bold color={tokens.accent.primary} wrap="truncate-end">
