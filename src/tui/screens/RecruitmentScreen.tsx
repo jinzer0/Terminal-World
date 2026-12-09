@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Box, Text, useInput, usePaste } from 'ink';
+import { Box, Text, useInput } from 'ink';
 import type { MemberRecord } from '../../core/auth-service.js';
 import { ServiceError } from '../../core/errors.js';
 import type {
@@ -11,6 +11,9 @@ import type {
   RecruitmentType,
 } from '../../core/recruitment-service.js';
 import { ConfirmDialog } from '../components/ConfirmDialog.js';
+import { MultilineInput } from '../components/MultilineInput.js';
+import { TextInput } from '../components/TextInput.js';
+import { formatDdayKst, wrapLinesByWidth } from '../design/format.js';
 import { ClickableBox, ModalBackdrop } from '../design/pointer.js';
 import {
   ActionButton,
@@ -28,14 +31,10 @@ import {
 } from '../design/primitives.js';
 import {
   displayWidth,
-  dropLastGrapheme,
   GLYPHS,
   LAYOUT,
   padByWidth,
   resolveDesignTokens,
-  sanitizeDisplayText,
-  sliceByWidth,
-  splitGraphemes,
   truncateByWidth,
   type TuiThemeId,
 } from '../design/tokens.js';
@@ -56,83 +55,41 @@ const TYPE_CYCLE: Array<RecruitmentType | undefined> = [undefined, 'project', 'c
 const MODE_CYCLE: Array<ParticipationMode | undefined> = [undefined, 'online', 'offline', 'hybrid'];
 const STATE_CYCLE: Array<RecruitmentState | undefined> = [undefined, 'open', 'closed'];
 
-const CREATE_FIELDS = [
-  'title',
-  'body',
-  'recruitmentType',
-  'progressNote',
-  'roles',
-  'requiredSkills',
-  'noSkillRequired',
-  'participationPeriod',
-  'weeklyTime',
-  'participationMode',
-  'region',
-  'contactMethod',
-  'deadlineAt',
-  'ackPublic',
-] as const;
+const WIZARD_STEPS: readonly {
+  title: string;
+  fields: readonly CreateField[];
+}[] = [
+  { title: '1. 기본 정보', fields: ['title', 'recruitmentType', 'progressNote', 'body'] },
+  {
+    title: '2. 역할 · 기술 · 방식',
+    fields: [
+      'roles',
+      'requiredSkills',
+      'noSkillRequired',
+      'participationPeriod',
+      'weeklyTime',
+      'participationMode',
+      'region',
+    ],
+  },
+  { title: '3. 마감 · 연락처 · 동의', fields: ['deadlineAt', 'contactMethod', 'ackPublic'] },
+];
 
-type CreateField = (typeof CREATE_FIELDS)[number];
-
-const CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]/gu;
-const MULTILINE_CONTROL_CHARS = /[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]/gu;
-
-function sanitizeSingleLineInput(raw: string): string {
-  return raw.replace(/\r\n?/g, ' ').replace(CONTROL_CHARS, '').normalize('NFC');
-}
-
-function sanitizeMultilineInput(raw: string): string {
-  return raw.replace(/\r\n?/g, '\n').replace(MULTILINE_CONTROL_CHARS, '').normalize('NFC');
-}
-
-function wrapLinesByWidth(raw: string, maxWidth: number): string[] {
-  const safe = sanitizeDisplayText(raw);
-  const budget = Math.max(4, maxWidth);
-  const out: string[] = [];
-  for (const paragraph of safe.replace(/\r\n?/g, '\n').split('\n')) {
-    if (!paragraph) {
-      out.push('');
-      continue;
-    }
-    let line = '';
-    let used = 0;
-    for (const seg of splitGraphemes(paragraph)) {
-      const w = displayWidth(seg);
-      if (used + w > budget && line) {
-        out.push(line);
-        line = seg;
-        used = w;
-      } else {
-        line += seg;
-        used += w;
-      }
-    }
-    out.push(line);
-  }
-  return out;
-}
-
-function tailByWidth(raw: string, maxWidth: number): string {
-  const safe = sanitizeDisplayText(raw);
-  if (maxWidth <= 0) return '';
-  if (displayWidth(safe) <= maxWidth) return safe;
-  if (maxWidth === 1) return '…';
-  const budget = maxWidth - 1;
-  const segments = splitGraphemes(safe);
-  let used = 0;
-  let keptCount = 0;
-  for (let i = segments.length - 1; i >= 0; i--) {
-    const w = displayWidth(segments[i]!);
-    if (used + w > budget) break;
-    used += w;
-    keptCount++;
-  }
-  const droppedWidth = segments
-    .slice(0, segments.length - keptCount)
-    .reduce((sum, seg) => sum + displayWidth(seg), 0);
-  return `…${sliceByWidth(safe, droppedWidth, budget)}`;
-}
+type CreateField =
+  | 'title'
+  | 'body'
+  | 'recruitmentType'
+  | 'progressNote'
+  | 'roles'
+  | 'requiredSkills'
+  | 'noSkillRequired'
+  | 'participationPeriod'
+  | 'weeklyTime'
+  | 'participationMode'
+  | 'region'
+  | 'contactMethod'
+  | 'deadlineAt'
+  | 'ackPublic';
 
 function formatError(err: unknown): string {
   if (err instanceof ServiceError) return err.message;
@@ -201,6 +158,8 @@ export function RecruitmentScreen({
   const [typeFilter, setTypeFilter] = useState<RecruitmentType | undefined>(undefined);
   const [modeFilter, setModeFilter] = useState<ParticipationMode | undefined>(undefined);
   const [stateFilter, setStateFilter] = useState<RecruitmentState | undefined>(undefined);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searching, setSearching] = useState(false);
   const [items, setItems] = useState<RecruitmentPostRecord[]>([]);
   const [bookmarks, setBookmarks] = useState<BookmarkedRecruitmentRecord[]>([]);
   const [selectedIndex, setSelectedIndex] = useState(0);
@@ -210,7 +169,8 @@ export function RecruitmentScreen({
   const [statusMessage, setStatusMessage] = useState('');
   const [errorMessage, setErrorMessage] = useState('');
 
-  // Create form state
+  // 3-step Wizard create form state
+  const [wizardStep, setWizardStep] = useState(0);
   const [fieldIndex, setFieldIndex] = useState(0);
   const [title, setTitle] = useState('');
   const [body, setBody] = useState('');
@@ -227,9 +187,11 @@ export function RecruitmentScreen({
   const [deadlineAt, setDeadlineAt] = useState('');
   const [ackPublic, setAckPublic] = useState(false);
 
-  const activeField: CreateField = CREATE_FIELDS[fieldIndex] ?? 'title';
+  const currentStepFields = WIZARD_STEPS[wizardStep]?.fields ?? WIZARD_STEPS[0]!.fields;
+  const activeField: CreateField = currentStepFields[fieldIndex] ?? currentStepFields[0]!;
 
   const resetCreateForm = useCallback(() => {
+    setWizardStep(0);
     setFieldIndex(0);
     setTitle('');
     setBody('');
@@ -289,26 +251,43 @@ export function RecruitmentScreen({
     else if (view === 'bookmarks') loadBookmarks();
   }, [view, loadList, loadBookmarks]);
 
+  const filteredItems = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return items;
+    return items.filter(
+      item =>
+        item.title.toLowerCase().includes(q) ||
+        item.body.toLowerCase().includes(q) ||
+        item.requiredSkills.some(s => s.toLowerCase().includes(q)) ||
+        item.roles.some(r => r.toLowerCase().includes(q)),
+    );
+  }, [items, searchQuery]);
+
   const hasBanner = Boolean(errorMessage || statusMessage);
   const splitMode = width >= LAYOUT.splitThreshold && (view === 'search' || view === 'bookmarks');
   const innerWidth = Math.max(20, width - 2);
   const listColWidth = splitMode ? Math.floor(innerWidth * 0.5) : innerWidth;
   const previewColWidth = splitMode ? innerWidth - listColWidth : 0;
 
-  const searchListVisibleCount = Math.max(3, height - 5 - (hasBanner ? 1 : 0));
+  const searchListVisibleCount = Math.max(
+    3,
+    height - 5 - (searching || searchQuery ? 1 : 0) - (hasBanner ? 1 : 0),
+  );
   const bookmarksListVisibleCount = Math.max(3, height - 3 - (hasBanner ? 1 : 0));
-  const formVisibleCount = Math.max(4, height - 5 - (hasBanner ? 1 : 0));
 
-  const searchWindow = computeScrollWindow(items.length, selectedIndex, searchListVisibleCount);
+  const searchWindow = computeScrollWindow(filteredItems.length, selectedIndex, searchListVisibleCount);
   const bookmarksWindow = computeScrollWindow(
     bookmarks.length,
     selectedIndex,
     bookmarksListVisibleCount,
   );
-  const formWindow = computeScrollWindow(CREATE_FIELDS.length, fieldIndex, formVisibleCount);
 
-  const detailReadingWidth = Math.min(LAYOUT.maxReadingWidth, Math.max(20, width - 4));
-  const detailBodyHeight = Math.max(3, height - 12 - (hasBanner ? 1 : 0));
+  const wideDetail = width >= 96;
+  const detailReadingWidth = wideDetail
+    ? Math.max(36, Math.floor((width - 4) * 0.56))
+    : Math.min(LAYOUT.maxReadingWidth, Math.max(20, width - 4));
+  const detailMetaWidth = wideDetail ? Math.max(28, width - 6 - detailReadingWidth) : detailReadingWidth;
+  const detailBodyHeight = Math.max(4, height - (wideDetail ? 6 : 12) - (hasBanner ? 1 : 0));
   const detailBodyLines = useMemo(
     () => (selectedDetail ? wrapLinesByWidth(selectedDetail.body, detailReadingWidth) : []),
     [selectedDetail, detailReadingWidth],
@@ -411,33 +390,11 @@ export function RecruitmentScreen({
     }
   }, [currentMember, recruitmentService, selectedDetail]);
 
-  const applyTextEdit = useCallback(
-    (transform: (prev: string) => string) => {
-      if (activeField === 'title') setTitle(transform);
-      else if (activeField === 'body') setBody(transform);
-      else if (activeField === 'progressNote') setProgressNote(transform);
-      else if (activeField === 'roles') setRolesText(transform);
-      else if (activeField === 'requiredSkills') setSkillsText(transform);
-      else if (activeField === 'participationPeriod') setParticipationPeriod(transform);
-      else if (activeField === 'weeklyTime') setWeeklyTime(transform);
-      else if (activeField === 'region') setRegion(transform);
-      else if (activeField === 'contactMethod') setContactMethod(transform);
-      else if (activeField === 'deadlineAt') setDeadlineAt(transform);
-    },
-    [activeField],
-  );
-
-  usePaste(
-    pasted => {
-      if (view !== 'create') return;
-      const clean =
-        activeField === 'body'
-          ? sanitizeMultilineInput(pasted)
-          : sanitizeSingleLineInput(pasted);
-      if (clean) applyTextEdit(prev => prev + clean);
-    },
-    { isActive: active && !confirmCloseOpen && view === 'create' },
-  );
+  const goToStep = useCallback((nextStep: number) => {
+    const clamped = Math.max(0, Math.min(WIZARD_STEPS.length - 1, nextStep));
+    setWizardStep(clamped);
+    setFieldIndex(0);
+  }, []);
 
   useInput(
     (input, key) => {
@@ -447,31 +404,28 @@ export function RecruitmentScreen({
           setErrorMessage('');
           return;
         }
-        if (key.tab) {
-          setFieldIndex(prev =>
-            key.shift
-              ? (prev - 1 + CREATE_FIELDS.length) % CREATE_FIELDS.length
-              : (prev + 1) % CREATE_FIELDS.length,
-          );
-          return;
-        }
-        if (key.upArrow) {
-          setFieldIndex(prev => (prev - 1 + CREATE_FIELDS.length) % CREATE_FIELDS.length);
-          return;
-        }
-        if (key.downArrow) {
-          setFieldIndex(prev => (prev + 1) % CREATE_FIELDS.length);
-          return;
-        }
         if (key.ctrl && input === 's') {
           submitCreateForm();
           return;
         }
-        if (activeField === 'recruitmentType' && (input === ' ' || key.return)) {
+        if (key.ctrl && (input === 'n' || key.rightArrow)) {
+          goToStep(wizardStep + 1);
+          return;
+        }
+        if (key.ctrl && (input === 'p' || key.leftArrow)) {
+          goToStep(wizardStep - 1);
+          return;
+        }
+        if (key.tab) {
+          const len = currentStepFields.length;
+          setFieldIndex(prev => (key.shift ? (prev - 1 + len) % len : (prev + 1) % len));
+          return;
+        }
+        if (activeField === 'recruitmentType' && (input === ' ' || key.return || key.leftArrow || key.rightArrow)) {
           setRecruitmentType(prev => cycleNext(['project', 'contest', 'hackathon'], prev));
           return;
         }
-        if (activeField === 'participationMode' && (input === ' ' || key.return)) {
+        if (activeField === 'participationMode' && (input === ' ' || key.return || key.leftArrow || key.rightArrow)) {
           setParticipationMode(prev => cycleNext(['online', 'offline', 'hybrid'], prev));
           return;
         }
@@ -482,22 +436,6 @@ export function RecruitmentScreen({
         if (activeField === 'ackPublic' && (input === ' ' || key.return)) {
           setAckPublic(prev => !prev);
           return;
-        }
-        if (key.backspace || key.delete) {
-          applyTextEdit(dropLastGrapheme);
-          return;
-        }
-        if (key.return) {
-          if (activeField === 'body') setBody(prev => `${prev}\n`);
-          else setFieldIndex(prev => (prev + 1) % CREATE_FIELDS.length);
-          return;
-        }
-        if (input && !key.ctrl && !key.meta) {
-          const clean =
-            activeField === 'body'
-              ? sanitizeMultilineInput(input)
-              : sanitizeSingleLineInput(input);
-          if (clean) applyTextEdit(prev => prev + clean);
         }
         return;
       }
@@ -567,13 +505,23 @@ export function RecruitmentScreen({
         return;
       }
 
-      const activeList = view === 'bookmarks' ? bookmarks : items;
+      const activeList = view === 'bookmarks' ? bookmarks : filteredItems;
+      if (view === 'search' && searching) return;
       if (key.escape) {
+        if (view === 'search' && searchQuery) {
+          setSearchQuery('');
+          setSelectedIndex(0);
+          return;
+        }
         if (view === 'bookmarks') {
           setView('search');
           return;
         }
         onBack();
+        return;
+      }
+      if (view === 'search' && input === '/') {
+        setSearching(true);
         return;
       }
       if (key.upArrow || input === 'k') {
@@ -664,7 +612,7 @@ export function RecruitmentScreen({
     );
   }
 
-  const activeList = view === 'bookmarks' ? bookmarks : items;
+  const activeList = view === 'bookmarks' ? bookmarks : filteredItems;
   const previewItem: RecruitmentPostRecord | null = activeList[selectedIndex] ?? null;
   const previewInnerWidth = Math.max(16, previewColWidth - 2);
   const previewBodyBudget = Math.max(2, (view === 'search' ? searchListVisibleCount : bookmarksListVisibleCount) - 12);
@@ -675,34 +623,6 @@ export function RecruitmentScreen({
   const renderedPreviewBody = previewTruncated
     ? previewBodyLines.slice(0, Math.max(1, previewBodyBudget - 1))
     : previewBodyLines;
-
-  const createFieldMeta: Record<
-    CreateField,
-    { label: string; value: string; kind: 'text' | 'toggle' }
-  > = {
-    title: { label: '제목', value: title, kind: 'text' },
-    body: { label: '본문', value: body.replace(/\n/g, ' ↵ '), kind: 'text' },
-    recruitmentType: { label: '유형(Space 전환)', value: recruitmentType, kind: 'toggle' },
-    progressNote: { label: '진행 상태', value: progressNote, kind: 'text' },
-    roles: { label: '역할(쉼표 구분)', value: rolesText, kind: 'text' },
-    requiredSkills: { label: '기술(쉼표 구분)', value: skillsText, kind: 'text' },
-    noSkillRequired: {
-      label: '기술 무관(Space)',
-      value: `[${noSkillRequired ? 'x' : ' '}]`,
-      kind: 'toggle',
-    },
-    participationPeriod: { label: '참여 기간', value: participationPeriod, kind: 'text' },
-    weeklyTime: { label: '주당 시간', value: weeklyTime, kind: 'text' },
-    participationMode: { label: '방식(Space 전환)', value: participationMode, kind: 'toggle' },
-    region: { label: '지역(오프라인/혼합 필수)', value: region, kind: 'text' },
-    contactMethod: { label: '연락 수단', value: contactMethod, kind: 'text' },
-    deadlineAt: { label: '마감일(KST YYYY-MM-DD)', value: deadlineAt, kind: 'text' },
-    ackPublic: {
-      label: '공개 동의(Space)',
-      value: `[${ackPublic ? 'x' : ' '}] 연락처 포함 전체 내용이 공개됩니다.`,
-      kind: 'toggle',
-    },
-  };
 
   const renderPreviewPane = (boxHeight: number) => (
     <Box
@@ -809,7 +729,7 @@ export function RecruitmentScreen({
 
   const panelRightMeta =
     view === 'search'
-      ? items.length > 0
+      ? filteredItems.length > 0
         ? searchWindow.positionLabel
         : '0건'
       : view === 'bookmarks'
@@ -817,7 +737,7 @@ export function RecruitmentScreen({
           ? bookmarksWindow.positionLabel
           : '0건'
         : view === 'create'
-          ? formWindow.positionLabel
+          ? `단계 ${wizardStep + 1}/${WIZARD_STEPS.length}`
           : view === 'detail' && selectedDetail && detailBodyLines.length > detailBodyHeight
             ? `${clampedDetailScroll + 1}-${Math.min(detailBodyLines.length, clampedDetailScroll + detailBodyHeight)}/${detailBodyLines.length}줄 ↑↓`
             : undefined;
@@ -869,8 +789,16 @@ export function RecruitmentScreen({
                     setErrorMessage('로그인한 회원만 관심 모집글 목록을 볼 수 있어요.');
                     return;
                   }
+                  setSearching(false);
                   setView('bookmarks');
                 }}
+              />
+              <ActionButton
+                tokens={tokens}
+                shortcut="/"
+                label="검색"
+                active={searching || Boolean(searchQuery)}
+                onClick={() => setSearching(true)}
               />
               <PillButton
                 tokens={tokens}
@@ -883,11 +811,33 @@ export function RecruitmentScreen({
                     setErrorMessage('로그인한 회원만 모집글을 작성할 수 있어요.');
                     return;
                   }
+                  setSearching(false);
                   resetCreateForm();
                   setView('create');
                 }}
               />
             </Box>
+            {searching || searchQuery ? (
+              <TextInput
+                value={searchQuery}
+                onChange={next => {
+                  setSearchQuery(next);
+                  setSelectedIndex(0);
+                }}
+                focused={active && searching && !confirmCloseOpen}
+                prefix="/ 검색: "
+                placeholder="제목, 기술 스택, 역할 검색..."
+                rightHint="Enter 적용 · Esc 닫기"
+                width={Math.max(24, width - 4)}
+                tokens={tokens}
+                onFocus={() => setSearching(true)}
+                onSubmit={() => setSearching(false)}
+                onEscape={() => {
+                  setSearching(false);
+                  if (!searchQuery.trim()) setSearchQuery('');
+                }}
+              />
+            ) : null}
             <Divider tokens={tokens} width={Math.max(20, width - 6)} />
             <Box flexDirection="row" height={searchListVisibleCount} overflow="hidden">
               <ClickableBox
@@ -899,19 +849,24 @@ export function RecruitmentScreen({
                 overflow="hidden"
                 onWheel={dir => {
                   setSelectedIndex(prev =>
-                    Math.max(0, Math.min(Math.max(0, items.length - 1), prev + dir)),
+                    Math.max(0, Math.min(Math.max(0, filteredItems.length - 1), prev + dir)),
                   );
                 }}
               >
-                {items.length === 0 ? (
+                {filteredItems.length === 0 ? (
                   <EmptyState
                     tokens={tokens}
-                    title="조건에 맞는 모집글이 없어요."
+                    title={searchQuery ? `"${searchQuery}" 검색 결과가 없어요.` : '조건에 맞는 모집글이 없어요.'}
                     hint="1/2/3 키로 필터를 변경하거나 w 키로 새 모집글을 작성해 보세요."
                   />
                 ) : (
-                  items.slice(searchWindow.start, searchWindow.end).map((item, idx) => {
+                  filteredItems.slice(searchWindow.start, searchWindow.end).map((item, idx) => {
                     const actualIdx = searchWindow.start + idx;
+                    const dday = formatDdayKst(item.deadlineAt);
+                    const rightBadge =
+                      item.recruitmentState === 'open'
+                        ? `${dday.label} · 모집중`
+                        : '마감';
                     return (
                       <ListRow
                         key={item.id}
@@ -919,7 +874,7 @@ export function RecruitmentScreen({
                         selected={actualIdx === selectedIndex}
                         primary={`${item.isBookmarked ? `${GLYPHS.pin} ` : ''}[${formatRecruitmentType(item.recruitmentType)}] ${item.title}`}
                         secondary={`${item.participationMode}${item.region ? `(${item.region})` : ''}`}
-                        right={item.recruitmentState === 'open' ? '모집중' : '마감'}
+                        right={rightBadge}
                         width={splitMode ? listColWidth - 2 : width - 4}
                         onClick={() => {
                           setSelectedIndex(actualIdx);
@@ -940,7 +895,7 @@ export function RecruitmentScreen({
                   label="상세보기"
                   primary
                   onClick={() => {
-                    const target = items[selectedIndex];
+                    const target = filteredItems[selectedIndex];
                     if (target) openDetailForItem(target.id, 'search');
                   }}
                 />
@@ -1036,10 +991,10 @@ export function RecruitmentScreen({
         )}
 
         {view === 'detail' && selectedDetail && (
-          <Box flexDirection="column" width={detailReadingWidth} flexGrow={1} overflow="hidden">
+          <Box flexDirection="column" flexGrow={1} overflow="hidden">
             <Box justifyContent="space-between" overflow="hidden">
               <Text color={tokens.accent.primary} bold wrap="truncate-end">
-                {truncateByWidth(selectedDetail.title, Math.max(12, detailReadingWidth - 22))}
+                {truncateByWidth(selectedDetail.title, Math.max(12, width - 28))}
               </Text>
               <Box flexDirection="row" gap={1} flexShrink={0}>
                 <PillTag
@@ -1047,6 +1002,13 @@ export function RecruitmentScreen({
                   tone="accent"
                   label={formatRecruitmentType(selectedDetail.recruitmentType)}
                 />
+                {selectedDetail.recruitmentState === 'open' ? (
+                  <PillTag
+                    tokens={tokens}
+                    tone={formatDdayKst(selectedDetail.deadlineAt).tone}
+                    label={formatDdayKst(selectedDetail.deadlineAt).label}
+                  />
+                ) : null}
                 <StatusBadge
                   tokens={tokens}
                   tone={selectedDetail.recruitmentState === 'open' ? 'success' : 'muted'}
@@ -1057,67 +1019,100 @@ export function RecruitmentScreen({
             <Text color={tokens.ink.ink3} wrap="truncate-end">
               작성자: @{selectedDetail.authorNickname} {GLYPHS.dot} 마감일: {selectedDetail.deadlineAt}
             </Text>
-            <Divider tokens={tokens} width={detailReadingWidth} />
-            <KeyValueRow
-              tokens={tokens}
-              label="진행 상태"
-              value={selectedDetail.progressNote}
-              maxWidth={detailReadingWidth}
-            />
-            <KeyValueRow
-              tokens={tokens}
-              label="모집 역할"
-              value={selectedDetail.roles.join(', ')}
-              maxWidth={detailReadingWidth}
-            />
-            <Box flexDirection="row" gap={1} overflow="hidden">
-              <Box flexShrink={0}>
-                <Text color={tokens.ink.ink3}>{padByWidth('필요 기술', 10)} </Text>
+            <Divider tokens={tokens} width={Math.max(20, width - 4)} />
+            {wideDetail ? (
+              <Box flexDirection="row" gap={2} flexGrow={1} overflow="hidden">
+                <ClickableBox
+                  flexDirection="column"
+                  width={detailReadingWidth}
+                  height={detailBodyHeight}
+                  overflow="hidden"
+                  onWheel={dir => {
+                    setDetailScrollOffset(prev => Math.max(0, Math.min(maxDetailScroll, prev + dir)));
+                  }}
+                >
+                  {detailBodyLines
+                    .slice(clampedDetailScroll, clampedDetailScroll + detailBodyHeight)
+                    .map((line, idx) => (
+                      <Text key={clampedDetailScroll + idx} color={tokens.ink.ink1} wrap="truncate-end">
+                        {line || ' '}
+                      </Text>
+                    ))}
+                </ClickableBox>
+                <Box
+                  flexDirection="column"
+                  width={detailMetaWidth}
+                  backgroundColor={tokens.surface.card}
+                  paddingX={1}
+                  overflow="hidden"
+                >
+                  <SectionHeader tokens={tokens} title="모집 조건" />
+                  <KeyValueRow tokens={tokens} label="진행" value={selectedDetail.progressNote} labelWidth={8} maxWidth={detailMetaWidth - 2} />
+                  <KeyValueRow tokens={tokens} label="역할" value={selectedDetail.roles.join(', ')} labelWidth={8} maxWidth={detailMetaWidth - 2} />
+                  <KeyValueRow
+                    tokens={tokens}
+                    label="기술"
+                    value={selectedDetail.noSkillRequired ? '기술 무관' : selectedDetail.requiredSkills.join(', ') || '미지정'}
+                    labelWidth={8}
+                    maxWidth={detailMetaWidth - 2}
+                  />
+                  <KeyValueRow tokens={tokens} label="기간" value={selectedDetail.participationPeriod} labelWidth={8} maxWidth={detailMetaWidth - 2} />
+                  <KeyValueRow tokens={tokens} label="시간" value={selectedDetail.weeklyTime} labelWidth={8} maxWidth={detailMetaWidth - 2} />
+                  <KeyValueRow
+                    tokens={tokens}
+                    label="방식"
+                    value={`${selectedDetail.participationMode}${selectedDetail.region ? ` (${selectedDetail.region})` : ''}`}
+                    labelWidth={8}
+                    maxWidth={detailMetaWidth - 2}
+                  />
+                  <KeyValueRow
+                    tokens={tokens}
+                    label="연락처"
+                    value={selectedDetail.contactMethod}
+                    labelWidth={8}
+                    maxWidth={detailMetaWidth - 2}
+                    valueColor={tokens.accent.primary}
+                  />
+                </Box>
               </Box>
-              {fitSkillChips(
-                selectedDetail.requiredSkills,
-                selectedDetail.noSkillRequired,
-                Math.max(12, detailReadingWidth - 12),
-              ).chips.map((chip, idx) => (
-                <PillTag key={`${chip.label}-${idx}`} tokens={tokens} tone={chip.tone} label={chip.label} />
-              ))}
-            </Box>
-            <KeyValueRow
-              tokens={tokens}
-              label="기간/시간"
-              value={`${selectedDetail.participationPeriod} / ${selectedDetail.weeklyTime}`}
-              maxWidth={detailReadingWidth}
-            />
-            <KeyValueRow
-              tokens={tokens}
-              label="참여 방식"
-              value={`${selectedDetail.participationMode}${selectedDetail.region ? ` (${selectedDetail.region})` : ''}`}
-              maxWidth={detailReadingWidth}
-            />
-            <KeyValueRow
-              tokens={tokens}
-              label="연락 수단"
-              value={selectedDetail.contactMethod}
-              maxWidth={detailReadingWidth}
-              valueColor={tokens.accent.primary}
-            />
-            <Divider tokens={tokens} width={detailReadingWidth} />
-            <ClickableBox
-              flexDirection="column"
-              height={detailBodyHeight}
-              overflow="hidden"
-              onWheel={dir => {
-                setDetailScrollOffset(prev => Math.max(0, Math.min(maxDetailScroll, prev + dir)));
-              }}
-            >
-              {detailBodyLines
-                .slice(clampedDetailScroll, clampedDetailScroll + detailBodyHeight)
-                .map((line, idx) => (
-                  <Text key={clampedDetailScroll + idx} color={tokens.ink.ink1} wrap="truncate-end">
-                    {line || ' '}
-                  </Text>
-                ))}
-            </ClickableBox>
+            ) : (
+              <Box flexDirection="column" width={detailReadingWidth} flexGrow={1} overflow="hidden">
+                <KeyValueRow tokens={tokens} label="진행 상태" value={selectedDetail.progressNote} maxWidth={detailReadingWidth} />
+                <KeyValueRow tokens={tokens} label="모집 역할" value={selectedDetail.roles.join(', ')} maxWidth={detailReadingWidth} />
+                <Box flexDirection="row" gap={1} overflow="hidden">
+                  <Box flexShrink={0}>
+                    <Text color={tokens.ink.ink3}>{padByWidth('필요 기술', 10)} </Text>
+                  </Box>
+                  {fitSkillChips(
+                    selectedDetail.requiredSkills,
+                    selectedDetail.noSkillRequired,
+                    Math.max(12, detailReadingWidth - 12),
+                  ).chips.map((chip, idx) => (
+                    <PillTag key={`${chip.label}-${idx}`} tokens={tokens} tone={chip.tone} label={chip.label} />
+                  ))}
+                </Box>
+                <KeyValueRow tokens={tokens} label="기간/시간" value={`${selectedDetail.participationPeriod} / ${selectedDetail.weeklyTime}`} maxWidth={detailReadingWidth} />
+                <KeyValueRow tokens={tokens} label="참여 방식" value={`${selectedDetail.participationMode}${selectedDetail.region ? ` (${selectedDetail.region})` : ''}`} maxWidth={detailReadingWidth} />
+                <KeyValueRow tokens={tokens} label="연락 수단" value={selectedDetail.contactMethod} maxWidth={detailReadingWidth} valueColor={tokens.accent.primary} />
+                <Divider tokens={tokens} width={detailReadingWidth} />
+                <ClickableBox
+                  flexDirection="column"
+                  height={detailBodyHeight}
+                  overflow="hidden"
+                  onWheel={dir => {
+                    setDetailScrollOffset(prev => Math.max(0, Math.min(maxDetailScroll, prev + dir)));
+                  }}
+                >
+                  {detailBodyLines
+                    .slice(clampedDetailScroll, clampedDetailScroll + detailBodyHeight)
+                    .map((line, idx) => (
+                      <Text key={clampedDetailScroll + idx} color={tokens.ink.ink1} wrap="truncate-end">
+                        {line || ' '}
+                      </Text>
+                    ))}
+                </ClickableBox>
+              </Box>
+            )}
             <Box flexDirection="row" gap={1} overflow="hidden">
               <ActionButton
                 tokens={tokens}
@@ -1166,86 +1161,291 @@ export function RecruitmentScreen({
           </Box>
         )}
 
-        {view === 'create' && (
-          <Box flexDirection="column" flexGrow={1} overflow="hidden">
-            <Text color={tokens.accent.primary} bold wrap="truncate-end">
-              새 모집글 작성 (연락처 포함 전체 공개 · Ctrl+S 게시)
-            </Text>
-            <Divider tokens={tokens} width={Math.max(20, width - 6)} />
-            <ClickableBox
-              flexDirection="column"
-              height={formVisibleCount}
-              overflow="hidden"
-              onWheel={dir => {
-                setFieldIndex(prev =>
-                  Math.max(0, Math.min(CREATE_FIELDS.length - 1, prev + dir)),
-                );
-              }}
-            >
-              {CREATE_FIELDS.slice(formWindow.start, formWindow.end).map((fieldKey, idx) => {
-                const actualIdx = formWindow.start + idx;
-                const isFocused = actualIdx === fieldIndex;
-                const meta = createFieldMeta[fieldKey];
-                const prefix = isFocused ? `${GLYPHS.pointer} ${GLYPHS.accentBar} ` : '    ';
-                const labelPart = `${meta.label}: `;
-                const rowBudget = Math.max(
-                  10,
-                  width - 6 - displayWidth(prefix) - displayWidth(labelPart) - (isFocused ? 2 : 0),
-                );
-                const displayVal =
-                  meta.kind === 'text'
-                    ? tailByWidth(meta.value, rowBudget)
-                    : truncateByWidth(meta.value, rowBudget);
+        {view === 'create' && (() => {
+          const wizardWidth = Math.min(80, Math.max(30, width - 4));
+          const focusField = (f: CreateField) => {
+            const idx = currentStepFields.indexOf(f);
+            if (idx >= 0) setFieldIndex(idx);
+          };
+          const advanceField = () => {
+            if (fieldIndex < currentStepFields.length - 1) {
+              setFieldIndex(fieldIndex + 1);
+            } else if (wizardStep < WIZARD_STEPS.length - 1) {
+              goToStep(wizardStep + 1);
+            }
+          };
 
-                return (
-                  <ClickableBox
-                    key={fieldKey}
-                    onClick={() => setFieldIndex(actualIdx)}
-                    backgroundColor={
-                      isFocused && !tokens.noColor ? tokens.surface.active : undefined
-                    }
-                  >
-                    <Text
-                      color={isFocused ? tokens.accent.primary : tokens.ink.ink2}
-                      bold={isFocused}
-                      inverse={isFocused && tokens.noColor}
-                      wrap="truncate-end"
-                    >
-                      {prefix}
-                      {labelPart}
-                      {displayVal}
-                      {isFocused ? (meta.kind === 'text' ? '█' : ' █') : ''}
+          return (
+            <Box flexDirection="column" flexGrow={1} overflow="hidden">
+              {/* 3-Step Wizard Stepper */}
+              <Box flexDirection="row" gap={1} overflow="hidden">
+                {WIZARD_STEPS.map((st, idx) => (
+                  <ActionButton
+                    key={st.title}
+                    tokens={tokens}
+                    label={st.title}
+                    active={idx === wizardStep}
+                    tone={idx === wizardStep ? 'accent' : 'default'}
+                    onClick={() => goToStep(idx)}
+                  />
+                ))}
+              </Box>
+              <Divider tokens={tokens} width={Math.max(20, width - 6)} />
+
+              <Box flexDirection="column" flexGrow={1} gap={0} overflow="hidden">
+                {wizardStep === 0 && (
+                  <>
+                    <Text color={activeField === 'title' ? tokens.accent.primary : tokens.ink.ink3} bold={activeField === 'title'}>
+                      제목 *
                     </Text>
-                  </ClickableBox>
-                );
-              })}
-            </ClickableBox>
-            <Box marginTop={1} flexDirection="row" gap={1} overflow="hidden">
-              <ActionButton
-                tokens={tokens}
-                shortcut="Tab/↑↓"
-                label="항목이동"
-                onClick={() => setFieldIndex(prev => (prev + 1) % CREATE_FIELDS.length)}
-              />
-              <PillButton
-                tokens={tokens}
-                shortcut="Ctrl+S"
-                label="게시"
-                primary
-                onClick={submitCreateForm}
-              />
-              <ActionButton
-                tokens={tokens}
-                shortcut="Esc"
-                label="취소"
-                onClick={() => {
-                  setView('search');
-                  setErrorMessage('');
-                }}
-              />
+                    <TextInput
+                      value={title}
+                      onChange={setTitle}
+                      focused={active && !confirmCloseOpen && activeField === 'title'}
+                      placeholder="모집글 제목을 입력하세요"
+                      maxLength={100}
+                      showCounter
+                      width={wizardWidth}
+                      tokens={tokens}
+                      onFocus={() => focusField('title')}
+                      onSubmit={advanceField}
+                    />
+                    <Box flexDirection="row" gap={1} marginTop={1} overflow="hidden">
+                      <Text color={activeField === 'recruitmentType' ? tokens.accent.primary : tokens.ink.ink3} bold={activeField === 'recruitmentType'}>
+                        유형 (Space/←→):
+                      </Text>
+                      {(['project', 'contest', 'hackathon'] as const).map(tId => (
+                        <ActionButton
+                          key={tId}
+                          tokens={tokens}
+                          shortcut={recruitmentType === tId ? GLYPHS.selected : GLYPHS.unselected}
+                          label={formatRecruitmentType(tId)}
+                          active={activeField === 'recruitmentType' && recruitmentType === tId}
+                          tone={recruitmentType === tId ? 'accent' : 'default'}
+                          onClick={() => {
+                            focusField('recruitmentType');
+                            setRecruitmentType(tId);
+                          }}
+                        />
+                      ))}
+                    </Box>
+                    <Text color={activeField === 'progressNote' ? tokens.accent.primary : tokens.ink.ink3} bold={activeField === 'progressNote'}>
+                      현재 진행 상태 *
+                    </Text>
+                    <TextInput
+                      value={progressNote}
+                      onChange={setProgressNote}
+                      focused={active && !confirmCloseOpen && activeField === 'progressNote'}
+                      placeholder="예: 기획 완료 / 프로토타입 개발 중"
+                      maxLength={120}
+                      width={wizardWidth}
+                      tokens={tokens}
+                      onFocus={() => focusField('progressNote')}
+                      onSubmit={advanceField}
+                    />
+                    <Text color={activeField === 'body' ? tokens.accent.primary : tokens.ink.ink3} bold={activeField === 'body'}>
+                      본문 * (Enter 줄바꿈)
+                    </Text>
+                    <MultilineInput
+                      value={body}
+                      onChange={setBody}
+                      focused={active && !confirmCloseOpen && activeField === 'body'}
+                      maxLength={10000}
+                      visibleLines={Math.max(3, height - 16 - (hasBanner ? 1 : 0))}
+                      width={wizardWidth}
+                      tokens={tokens}
+                      onFocus={() => focusField('body')}
+                    />
+                  </>
+                )}
+
+                {wizardStep === 1 && (
+                  <>
+                    <Text color={activeField === 'roles' ? tokens.accent.primary : tokens.ink.ink3} bold={activeField === 'roles'}>
+                      모집 역할 * (쉼표 구분)
+                    </Text>
+                    <TextInput
+                      value={rolesText}
+                      onChange={setRolesText}
+                      focused={active && !confirmCloseOpen && activeField === 'roles'}
+                      placeholder="예: 프론트엔드, 백엔드, 디자이너"
+                      width={wizardWidth}
+                      tokens={tokens}
+                      onFocus={() => focusField('roles')}
+                      onSubmit={advanceField}
+                    />
+                    <Text color={activeField === 'requiredSkills' ? tokens.accent.primary : tokens.ink.ink3} bold={activeField === 'requiredSkills'}>
+                      필요 기술 (쉼표 구분)
+                    </Text>
+                    <TextInput
+                      value={skillsText}
+                      onChange={setSkillsText}
+                      focused={active && !confirmCloseOpen && activeField === 'requiredSkills'}
+                      placeholder="예: TypeScript, Node.js, SQLite"
+                      width={wizardWidth}
+                      tokens={tokens}
+                      onFocus={() => focusField('requiredSkills')}
+                      onSubmit={advanceField}
+                    />
+                    <Box flexDirection="row" gap={1} overflow="hidden">
+                      <ActionButton
+                        tokens={tokens}
+                        shortcut={noSkillRequired ? '[x]' : '[ ]'}
+                        label="기술 무관 (Space 토글)"
+                        active={activeField === 'noSkillRequired'}
+                        tone={noSkillRequired ? 'accent' : 'default'}
+                        onClick={() => {
+                          focusField('noSkillRequired');
+                          setNoSkillRequired(prev => !prev);
+                        }}
+                      />
+                    </Box>
+                    <Text color={activeField === 'participationPeriod' ? tokens.accent.primary : tokens.ink.ink3} bold={activeField === 'participationPeriod'}>
+                      참여 기간 *
+                    </Text>
+                    <TextInput
+                      value={participationPeriod}
+                      onChange={setParticipationPeriod}
+                      focused={active && !confirmCloseOpen && activeField === 'participationPeriod'}
+                      placeholder="예: 2개월 / 2026.12 ~ 2027.02"
+                      width={wizardWidth}
+                      tokens={tokens}
+                      onFocus={() => focusField('participationPeriod')}
+                      onSubmit={advanceField}
+                    />
+                    <Text color={activeField === 'weeklyTime' ? tokens.accent.primary : tokens.ink.ink3} bold={activeField === 'weeklyTime'}>
+                      주당 예상 시간 *
+                    </Text>
+                    <TextInput
+                      value={weeklyTime}
+                      onChange={setWeeklyTime}
+                      focused={active && !confirmCloseOpen && activeField === 'weeklyTime'}
+                      placeholder="예: 주 5~10시간"
+                      width={wizardWidth}
+                      tokens={tokens}
+                      onFocus={() => focusField('weeklyTime')}
+                      onSubmit={advanceField}
+                    />
+                    <Box flexDirection="row" gap={1} overflow="hidden">
+                      <Text color={activeField === 'participationMode' ? tokens.accent.primary : tokens.ink.ink3} bold={activeField === 'participationMode'}>
+                        방식 (Space/←→):
+                      </Text>
+                      {(['online', 'offline', 'hybrid'] as const).map(mId => (
+                        <ActionButton
+                          key={mId}
+                          tokens={tokens}
+                          shortcut={participationMode === mId ? GLYPHS.selected : GLYPHS.unselected}
+                          label={mId}
+                          active={activeField === 'participationMode' && participationMode === mId}
+                          tone={participationMode === mId ? 'accent' : 'default'}
+                          onClick={() => {
+                            focusField('participationMode');
+                            setParticipationMode(mId);
+                          }}
+                        />
+                      ))}
+                    </Box>
+                    <Text color={activeField === 'region' ? tokens.accent.primary : tokens.ink.ink3} bold={activeField === 'region'}>
+                      지역 (오프라인/혼합 필수)
+                    </Text>
+                    <TextInput
+                      value={region}
+                      onChange={setRegion}
+                      focused={active && !confirmCloseOpen && activeField === 'region'}
+                      placeholder="예: 서울 강남 / 온라인 무관"
+                      width={wizardWidth}
+                      tokens={tokens}
+                      onFocus={() => focusField('region')}
+                      onSubmit={advanceField}
+                    />
+                  </>
+                )}
+
+                {wizardStep === 2 && (
+                  <>
+                    <Text color={activeField === 'deadlineAt' ? tokens.accent.primary : tokens.ink.ink3} bold={activeField === 'deadlineAt'}>
+                      마감일 * (KST YYYY-MM-DD)
+                    </Text>
+                    <TextInput
+                      value={deadlineAt}
+                      onChange={setDeadlineAt}
+                      focused={active && !confirmCloseOpen && activeField === 'deadlineAt'}
+                      placeholder="예: 2026-12-31"
+                      width={wizardWidth}
+                      tokens={tokens}
+                      onFocus={() => focusField('deadlineAt')}
+                      onSubmit={advanceField}
+                    />
+                    <Box marginTop={1} flexDirection="column">
+                      <Text color={activeField === 'contactMethod' ? tokens.accent.primary : tokens.ink.ink3} bold={activeField === 'contactMethod'}>
+                        연락 수단 * (공개 노출)
+                      </Text>
+                      <TextInput
+                        value={contactMethod}
+                        onChange={setContactMethod}
+                        focused={active && !confirmCloseOpen && activeField === 'contactMethod'}
+                        placeholder="예: Discord @id / 오픈채팅 / 이메일"
+                        width={wizardWidth}
+                        tokens={tokens}
+                        onFocus={() => focusField('contactMethod')}
+                        onSubmit={advanceField}
+                      />
+                    </Box>
+                    <Box marginTop={1} flexDirection="row">
+                      <ActionButton
+                        tokens={tokens}
+                        shortcut={ackPublic ? '[x]' : '[ ]'}
+                        label="공개 동의 * : 연락처 포함 전체 내용이 공개됩니다 (Space)"
+                        active={activeField === 'ackPublic'}
+                        tone={ackPublic ? 'accent' : 'default'}
+                        onClick={() => {
+                          focusField('ackPublic');
+                          setAckPublic(prev => !prev);
+                        }}
+                      />
+                    </Box>
+                  </>
+                )}
+              </Box>
+
+              <Box marginTop={1} flexDirection="row" gap={1} overflow="hidden">
+                {wizardStep > 0 ? (
+                  <ActionButton
+                    tokens={tokens}
+                    shortcut="Ctrl+P"
+                    label="이전 단계"
+                    onClick={() => goToStep(wizardStep - 1)}
+                  />
+                ) : null}
+                {wizardStep < WIZARD_STEPS.length - 1 ? (
+                  <PillButton
+                    tokens={tokens}
+                    shortcut="Ctrl+N"
+                    label="다음 단계"
+                    primary
+                    onClick={() => goToStep(wizardStep + 1)}
+                  />
+                ) : null}
+                <PillButton
+                  tokens={tokens}
+                  shortcut="Ctrl+S"
+                  label="모집글 게시"
+                  primary={wizardStep === WIZARD_STEPS.length - 1}
+                  onClick={submitCreateForm}
+                />
+                <ActionButton
+                  tokens={tokens}
+                  shortcut="Esc"
+                  label="취소"
+                  onClick={() => {
+                    setView('search');
+                    setErrorMessage('');
+                  }}
+                />
+              </Box>
             </Box>
-          </Box>
-        )}
+          );
+        })()}
       </Panel>
 
       {errorMessage ? (

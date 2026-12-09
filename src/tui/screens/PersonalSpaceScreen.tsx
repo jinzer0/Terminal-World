@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
-import { Box, Text, useInput, usePaste } from 'ink';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Box, Text, useInput, usePaste, useStdout } from 'ink';
 import { toServiceError } from '../../core/errors.js';
 import {
   ARCHIVED_SPACE_LABEL,
@@ -16,7 +16,8 @@ import { inputActions } from '../../ui/Input.js';
 import { ConfirmDialog } from '../components/ConfirmDialog.js';
 import { MultilineInput } from '../components/MultilineInput.js';
 import { PreviewPane } from '../components/PreviewPane.js';
-import { ClickableBox } from '../design/pointer.js';
+import { formatKstShort, wrapLinesByWidth } from '../design/format.js';
+import { ClickableBox, copyToTerminalClipboard } from '../design/pointer.js';
 import {
   ActionButton,
   computeScrollWindow,
@@ -34,12 +35,14 @@ import {
 import {
   displayWidth,
   dropLastGrapheme,
+  getBaseServiceTheme,
   GLYPHS,
+  isTuiThemeId,
   resolveDesignTokens,
   sliceByWidth,
-  THEME_LABELS,
-  THEME_ORDER,
   truncateByWidth,
+  TUI_THEME_LABELS,
+  TUI_THEME_ORDER,
   type SemanticTokens,
   type TuiThemeId,
 } from '../design/tokens.js';
@@ -259,18 +262,21 @@ export function PersonalSpaceScreen({
   const [subView, setSubView] = useState<SubView>('browse');
   const [gbDraft, setGbDraft] = useState('');
   const [editingEntryId, setEditingEntryId] = useState<string | null>(null);
+  const submittingGbRef = useRef(false);
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
 
   // Profile editor draft states (preserved across resizes)
+  const [editTab, setEditTab] = useState<'basic' | 'style'>('basic');
   const [editFieldIdx, setEditFieldIdx] = useState(0);
   const [draftStatus, setDraftStatus] = useState('');
   const [draftIntro, setDraftIntro] = useState('');
   const [draftStack, setDraftStack] = useState('');
   const [draftUrl, setDraftUrl] = useState('');
   const [draftAscii, setDraftAscii] = useState('');
-  const [draftTheme, setDraftTheme] = useState<ServiceTheme>('dark');
+  const [draftThemePreset, setDraftThemePreset] = useState<TuiThemeId>('catppuccin-mocha');
   const [previewResult, setPreviewResult] = useState<ProfilePreviewResult | null>(null);
+  const { stdout } = useStdout();
 
   const reload = () => {
     try {
@@ -323,7 +329,7 @@ export function PersonalSpaceScreen({
       .filter(Boolean),
     projectUrl: draftUrl,
     asciiArt: draftAscii,
-    colorTheme: draftTheme,
+    colorTheme: getBaseServiceTheme(draftThemePreset),
   });
 
   const openProfileEditor = () => {
@@ -333,7 +339,9 @@ export function PersonalSpaceScreen({
     setDraftStack(detail.profile.technologyStack.join(', '));
     setDraftUrl(detail.profile.projectUrl);
     setDraftAscii(detail.personalSpace.asciiArt);
-    setDraftTheme(detail.personalSpace.colorTheme);
+    const savedPreset = profileService.getThemePreset(detail.member.id);
+    setDraftThemePreset(isTuiThemeId(savedPreset) ? savedPreset : detail.personalSpace.colorTheme);
+    setEditTab('basic');
     setEditFieldIdx(0);
     setPreviewResult(null);
     setError('');
@@ -357,21 +365,24 @@ export function PersonalSpaceScreen({
     if (!viewer.memberId) return;
     try {
       const updated = profileService.updateProfile(viewer.memberId, buildDraftPatch());
+      profileService.setThemePreset(viewer.memberId, draftThemePreset);
       setDetail(updated);
       setSubView('browse');
       setPreviewResult(null);
       setError('');
-      setNotice('프로필과 개인 공간 테마가 저장되었습니다.');
+      setNotice(`프로필과 테마('${TUI_THEME_LABELS[draftThemePreset]}')가 저장되었습니다.`);
     } catch (err) {
       setError(toServiceError(err).message);
     }
   };
 
   const handleSubmitGuestbook = () => {
+    if (submittingGbRef.current) return;
     if (!viewer.memberId) {
       setError('로그인한 회원만 방명록을 작성·수정할 수 있어요.');
       return;
     }
+    submittingGbRef.current = true;
     try {
       if (subView === 'write-gb' && detail) {
         guestbookService.createEntry(viewer.memberId, detail.personalSpace.id, gbDraft);
@@ -385,6 +396,7 @@ export function PersonalSpaceScreen({
       setSubView('browse');
       reload();
     } catch (err) {
+      submittingGbRef.current = false;
       setError(toServiceError(err).message);
     }
   };
@@ -408,6 +420,7 @@ export function PersonalSpaceScreen({
       setError('게스트는 방명록을 작성할 수 없습니다. 로그인 후 이용해 주세요.');
       return;
     }
+    submittingGbRef.current = false;
     setGbDraft('');
     setEditingEntryId(null);
     setError('');
@@ -430,7 +443,11 @@ export function PersonalSpaceScreen({
       }
 
       if (subView === 'edit-profile') {
-        const currentField = EDIT_FIELDS[editFieldIdx] ?? 'status';
+        const tabFields: readonly EditField[] =
+          editTab === 'basic'
+            ? ['status', 'intro', 'stack', 'url', 'preview', 'save', 'cancel']
+            : ['ascii', 'theme', 'preview', 'save', 'cancel'];
+        const currentField = tabFields[Math.min(editFieldIdx, tabFields.length - 1)] ?? tabFields[0]!;
         if (key.escape) {
           setSubView('browse');
           setError('');
@@ -441,15 +458,20 @@ export function PersonalSpaceScreen({
           handleSaveProfile();
           return;
         }
+        if (key.ctrl && (input === 'n' || input === 'p')) {
+          setEditTab(prev => (prev === 'basic' ? 'style' : 'basic'));
+          setEditFieldIdx(0);
+          return;
+        }
         if (key.tab) {
           const delta = key.shift ? -1 : 1;
-          setEditFieldIdx(prev => (prev + delta + EDIT_FIELDS.length) % EDIT_FIELDS.length);
+          setEditFieldIdx(prev => (prev + delta + tabFields.length) % tabFields.length);
           return;
         }
         if (currentField === 'theme' && (key.leftArrow || key.rightArrow || input === ' ')) {
-          const idx = THEME_ORDER.indexOf(draftTheme);
+          const idx = TUI_THEME_ORDER.indexOf(draftThemePreset);
           const delta = key.leftArrow ? -1 : 1;
-          setDraftTheme(THEME_ORDER[(idx + delta + THEME_ORDER.length) % THEME_ORDER.length]!);
+          setDraftThemePreset(TUI_THEME_ORDER[(idx + delta + TUI_THEME_ORDER.length) % TUI_THEME_ORDER.length]!);
           return;
         }
         if (key.return) {
@@ -499,6 +521,7 @@ export function PersonalSpaceScreen({
         return;
       }
       if (input === 'u' && canEditSelected && selectedEntry) {
+        submittingGbRef.current = false;
         setGbDraft(selectedEntry.body);
         setEditingEntryId(selectedEntry.id);
         setError('');
@@ -508,6 +531,12 @@ export function PersonalSpaceScreen({
       if (input === 'd' && canDeleteSelected && selectedEntry) {
         setError('');
         setSubView('delete-gb');
+        return;
+      }
+      if (input === 'y' && !isArchived && detail?.profile.projectUrl) {
+        if (copyToTerminalClipboard(stdout, detail.profile.projectUrl)) {
+          setNotice(`프로젝트 URL을 클립보드에 복사했습니다: ${truncateByWidth(detail.profile.projectUrl, 44)}`);
+        }
         return;
       }
       if (input === 'r' && canReportSelected && selectedEntry) {
@@ -552,11 +581,16 @@ export function PersonalSpaceScreen({
   }
 
   if (subView === 'edit-profile') {
-    const activeField = EDIT_FIELDS[editFieldIdx]!;
-    const editorWidth = Math.min(72, Math.max(36, innerWidth));
-    const compactLineFields = height < 37;
-    const multilineVisible = isCompact ? 3 : 6;
+    const tabFields: readonly EditField[] =
+      editTab === 'basic'
+        ? ['status', 'intro', 'stack', 'url', 'preview', 'save', 'cancel']
+        : ['ascii', 'theme', 'preview', 'save', 'cancel'];
+    const activeField = tabFields[Math.min(editFieldIdx, tabFields.length - 1)] ?? tabFields[0]!;
+    const editorWidth = Math.min(76, Math.max(36, innerWidth));
+    const compactLineFields = height < 34;
+    const multilineVisible = isCompact ? 4 : 7;
     const editHints: KeyHint[] = [
+      { key: 'Ctrl+N', label: '탭 전환' },
       { key: 'Tab', label: '항목 이동' },
       { key: 'Ctrl+S', label: '저장', onClick: handleSaveProfile },
       { key: 'Esc', label: '취소', onClick: () => setSubView('browse') },
@@ -568,120 +602,153 @@ export function PersonalSpaceScreen({
         variant="editorial"
         title="프로필 · 개인 공간 편집"
         subtitle={`@${detail?.member.nickname ?? viewer.nickname}`}
-        rightMeta="Tab 이동 · Ctrl+S 저장 · Esc 취소"
+        rightMeta="Ctrl+N 탭 · Ctrl+S 저장 · Esc 취소"
         focused
         width={width}
         height={height}
         paddingX={1}
         paddingY={0}
       >
+        <Box flexDirection="row" gap={1} marginBottom={0} overflow="hidden">
+          <ActionButton
+            tokens={tokens}
+            label="1. 기본 정보"
+            active={editTab === 'basic'}
+            tone={editTab === 'basic' ? 'accent' : 'default'}
+            onClick={() => {
+              setEditTab('basic');
+              setEditFieldIdx(0);
+            }}
+          />
+          <ActionButton
+            tokens={tokens}
+            label="2. ASCII 아트 · 16종 테마"
+            active={editTab === 'style'}
+            tone={editTab === 'style' ? 'accent' : 'default'}
+            onClick={() => {
+              setEditTab('style');
+              setEditFieldIdx(0);
+            }}
+          />
+        </Box>
+        <Divider tokens={tokens} width={innerWidth} />
+
         <Box flexDirection="column" flexGrow={1} overflow="hidden" gap={0}>
-          <InlineLineInput
-            label="한 줄 상태 (최대 80자)"
-            value={draftStatus}
-            onChange={setDraftStatus}
-            focused={active && activeField === 'status'}
-            placeholder="현재 상태를 입력하세요"
-            width={editorWidth}
-            maxLength={80}
-            compact={compactLineFields}
-            tokens={tokens}
-            onFocus={() => setEditFieldIdx(EDIT_FIELDS.indexOf('status'))}
-          />
+          {editTab === 'basic' ? (
+            <>
+              <InlineLineInput
+                label="한 줄 상태 (최대 80자)"
+                value={draftStatus}
+                onChange={setDraftStatus}
+                focused={active && activeField === 'status'}
+                placeholder="현재 상태를 입력하세요"
+                width={editorWidth}
+                maxLength={80}
+                compact={compactLineFields}
+                tokens={tokens}
+                onFocus={() => setEditFieldIdx(tabFields.indexOf('status'))}
+              />
 
-          <Text
-            color={activeField === 'intro' ? tokens.accent.primary : tokens.ink.ink3}
-            bold={activeField === 'intro'}
-            wrap="truncate-end"
-          >
-            자기소개 (최대 500자)
-          </Text>
-          <MultilineInput
-            value={draftIntro}
-            onChange={setDraftIntro}
-            focused={active && activeField === 'intro'}
-            maxLength={500}
-            visibleLines={multilineVisible}
-            width={editorWidth}
-            tokens={tokens}
-            onFocus={() => setEditFieldIdx(EDIT_FIELDS.indexOf('intro'))}
-            onSaveShortcut={handleSaveProfile}
-          />
+              <Text
+                color={activeField === 'intro' ? tokens.accent.primary : tokens.ink.ink3}
+                bold={activeField === 'intro'}
+                wrap="truncate-end"
+              >
+                자기소개 (최대 500자)
+              </Text>
+              <MultilineInput
+                value={draftIntro}
+                onChange={setDraftIntro}
+                focused={active && activeField === 'intro'}
+                maxLength={500}
+                visibleLines={multilineVisible}
+                width={editorWidth}
+                tokens={tokens}
+                onFocus={() => setEditFieldIdx(tabFields.indexOf('intro'))}
+              />
 
-          <InlineLineInput
-            label="기술 스택 (쉼표 구분, 최대 10개 · 각 20자)"
-            value={draftStack}
-            onChange={setDraftStack}
-            focused={active && activeField === 'stack'}
-            placeholder="TypeScript, Node.js, SQLite"
-            width={editorWidth}
-            maxLength={220}
-            compact={compactLineFields}
-            tokens={tokens}
-            onFocus={() => setEditFieldIdx(EDIT_FIELDS.indexOf('stack'))}
-          />
+              <InlineLineInput
+                label="기술 스택 (쉼표 구분, 최대 10개 · 각 20자)"
+                value={draftStack}
+                onChange={setDraftStack}
+                focused={active && activeField === 'stack'}
+                placeholder="TypeScript, Node.js, SQLite"
+                width={editorWidth}
+                maxLength={220}
+                compact={compactLineFields}
+                tokens={tokens}
+                onFocus={() => setEditFieldIdx(tabFields.indexOf('stack'))}
+              />
 
-          <InlineLineInput
-            label="프로젝트 URL (HTTPS)"
-            value={draftUrl}
-            onChange={setDraftUrl}
-            focused={active && activeField === 'url'}
-            placeholder="https://github.com/..."
-            width={editorWidth}
-            maxLength={2048}
-            compact={compactLineFields}
-            tokens={tokens}
-            onFocus={() => setEditFieldIdx(EDIT_FIELDS.indexOf('url'))}
-          />
+              <InlineLineInput
+                label="프로젝트 URL (HTTPS)"
+                value={draftUrl}
+                onChange={setDraftUrl}
+                focused={active && activeField === 'url'}
+                placeholder="https://github.com/..."
+                width={editorWidth}
+                maxLength={2048}
+                compact={compactLineFields}
+                tokens={tokens}
+                onFocus={() => setEditFieldIdx(tabFields.indexOf('url'))}
+              />
+            </>
+          ) : (
+            <>
+              <Text
+                color={activeField === 'ascii' ? tokens.accent.primary : tokens.ink.ink3}
+                bold={activeField === 'ascii'}
+                wrap="truncate-end"
+              >
+                ASCII 아트 (40열 × 12줄 · 출력 가능 ASCII)
+              </Text>
+              <MultilineInput
+                value={draftAscii}
+                onChange={setDraftAscii}
+                focused={active && activeField === 'ascii'}
+                asciiMode
+                asciiMaxCols={40}
+                asciiMaxLines={12}
+                visibleLines={Math.min(10, multilineVisible + 2)}
+                width={editorWidth}
+                tokens={tokens}
+                onFocus={() => setEditFieldIdx(tabFields.indexOf('ascii'))}
+              />
 
-          <Text
-            color={activeField === 'ascii' ? tokens.accent.primary : tokens.ink.ink3}
-            bold={activeField === 'ascii'}
-            wrap="truncate-end"
-          >
-            ASCII 아트 (40열 × 12줄 · 출력 가능 ASCII)
-          </Text>
-          <MultilineInput
-            value={draftAscii}
-            onChange={setDraftAscii}
-            focused={active && activeField === 'ascii'}
-            asciiMode
-            asciiMaxCols={40}
-            asciiMaxLines={12}
-            visibleLines={multilineVisible}
-            width={editorWidth}
-            tokens={tokens}
-            onFocus={() => setEditFieldIdx(EDIT_FIELDS.indexOf('ascii'))}
-            onSaveShortcut={handleSaveProfile}
-          />
+              <Box flexDirection="column" marginTop={1} overflow="hidden">
+                <Text
+                  color={activeField === 'theme' ? tokens.accent.primary : tokens.ink.ink3}
+                  bold={activeField === 'theme'}
+                >
+                  테마 프리셋 (←/→ 또는 Space · {TUI_THEME_ORDER.indexOf(draftThemePreset) + 1}/{TUI_THEME_ORDER.length}):{' '}
+                  <Text color={tokens.accent.primary} bold>
+                    {TUI_THEME_LABELS[draftThemePreset]}
+                  </Text>
+                </Text>
+                <Box flexDirection="row" gap={1} overflow="hidden">
+                  {TUI_THEME_ORDER.slice(0, 6).map(themeId => {
+                    const chosen = draftThemePreset === themeId;
+                    return (
+                      <ActionButton
+                        key={themeId}
+                        tokens={tokens}
+                        shortcut={chosen ? GLYPHS.selected : GLYPHS.unselected}
+                        label={TUI_THEME_LABELS[themeId]}
+                        active={activeField === 'theme' && chosen}
+                        tone={chosen ? 'accent' : 'default'}
+                        onClick={() => {
+                          setEditFieldIdx(tabFields.indexOf('theme'));
+                          setDraftThemePreset(themeId);
+                        }}
+                      />
+                    );
+                  })}
+                </Box>
+              </Box>
+            </>
+          )}
 
-          <Box flexDirection="row" gap={1} overflow="hidden">
-            <Text
-              color={activeField === 'theme' ? tokens.accent.primary : tokens.ink.ink3}
-              bold={activeField === 'theme'}
-            >
-              테마 (←/→):
-            </Text>
-            {THEME_ORDER.map(themeId => {
-              const chosen = draftTheme === themeId;
-              return (
-                <ActionButton
-                  key={themeId}
-                  tokens={tokens}
-                  shortcut={chosen ? GLYPHS.selected : GLYPHS.unselected}
-                  label={THEME_LABELS[themeId]}
-                  active={activeField === 'theme' && chosen}
-                  tone={chosen ? 'accent' : 'default'}
-                  onClick={() => {
-                    setEditFieldIdx(EDIT_FIELDS.indexOf('theme'));
-                    setDraftTheme(themeId);
-                  }}
-                />
-              );
-            })}
-          </Box>
-
-          <Box flexDirection="row" gap={2}>
+          <Box marginTop={1} flexDirection="row" gap={2}>
             <ActionButton
               tokens={tokens}
               label="미리보기"
@@ -917,7 +984,6 @@ export function PersonalSpaceScreen({
             visibleLines={isCompact ? 3 : 4}
             width={Math.min(72, innerWidth)}
             tokens={tokens}
-            onSaveShortcut={handleSubmitGuestbook}
             onEscape={() => {
               setSubView('browse');
               setEditingEntryId(null);
@@ -969,14 +1035,39 @@ export function PersonalSpaceScreen({
             >
               {visibleEntries.map((entry, idx) => {
                 const actualIdx = scroll.start + idx;
+                const isSelected = actualIdx === cursor;
+                if (isSelected) {
+                  const wrappedBody = wrapLinesByWidth(entry.body, Math.max(16, innerWidth - 6)).slice(0, 4);
+                  return (
+                    <ClickableBox
+                      key={entry.id}
+                      flexDirection="column"
+                      backgroundColor={tokens.noColor ? undefined : tokens.surface.active}
+                      overflow="hidden"
+                      onClick={() => setCursor(actualIdx)}
+                    >
+                      <Box flexDirection="row" justifyContent="space-between" overflow="hidden">
+                        <Text bold color={tokens.accent.primary} inverse={tokens.noColor}>
+                          {GLYPHS.accentBar} @{entry.authorNickname}
+                        </Text>
+                        <Text color={tokens.ink.ink3}>{formatKstShort(entry.createdAt)}</Text>
+                      </Box>
+                      {wrappedBody.map((line, li) => (
+                        <Text key={li} color={tokens.ink.ink1} wrap="truncate-end">
+                          {GLYPHS.accentBar}   {line}
+                        </Text>
+                      ))}
+                    </ClickableBox>
+                  );
+                }
                 return (
                   <ListRow
                     key={entry.id}
                     tokens={tokens}
-                    selected={actualIdx === cursor}
+                    selected={false}
                     primary={`@${entry.authorNickname}`}
                     secondary={entry.body.replace(/\n/g, ' ')}
-                    right={entry.createdAt.slice(0, 10)}
+                    right={formatKstShort(entry.createdAt)}
                     width={innerWidth}
                     onClick={() => setCursor(actualIdx)}
                   />

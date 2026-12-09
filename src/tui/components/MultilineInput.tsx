@@ -68,7 +68,8 @@ export function MultilineInput({
 
   const applyEdit = (nextRaw: string, nextCursor: number) => {
     const cleaned = sanitizeText(nextRaw, asciiMode);
-    if (maxLength !== undefined && Array.from(cleaned).length > maxLength) {
+    const cleanedLen = Array.from(cleaned).length;
+    if (maxLength !== undefined && cleanedLen > maxLength && cleanedLen >= points.length) {
       return;
     }
     if (asciiMode) {

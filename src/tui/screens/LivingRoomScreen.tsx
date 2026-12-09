@@ -44,9 +44,17 @@ export interface LivingRoomScreenProps {
   width?: number;
   height?: number;
   active?: boolean;
+  onQuickStatus?: (statusText: string) => void;
+  onVisitPersonalSpace?: (nickname: string) => void;
   onReturnToLobby?: () => void;
   onBack?: () => void;
 }
+
+const AFK_PRESETS = [
+  { key: '1', label: '식사 중' },
+  { key: '2', label: '잠시 휴식' },
+  { key: '3', label: '회의 중' },
+] as const;
 
 interface NoticeState {
   tone: 'success' | 'warning' | 'error' | 'info';
@@ -102,6 +110,8 @@ export function LivingRoomScreen({
   width = 80,
   height = 22,
   active = true,
+  onQuickStatus,
+  onVisitPersonalSpace,
   onReturnToLobby,
   onBack,
 }: LivingRoomScreenProps) {
@@ -164,8 +174,9 @@ export function LivingRoomScreen({
   const contentWidth = Math.min(LAYOUT.maxReadingWidth, Math.max(24, width - 4));
   const introRows = countWrappedRows(INTRO_LINE_1, contentWidth);
   const noticeRows = notice ? 1 : 0;
-  // Panel title (1) + introRows + marginTop (1) + myPresence (1) + PillTag strip (1) + Divider (1) + ActionBar (1) + NoticeBanner (0|1)
-  const listHeight = Math.max(3, height - 6 - introRows - noticeRows);
+  // Panel title (1) + introRows + presets (0|1) + marginTop (1) + myPresence (1) + PillTag strip (1) + Divider (1) + ActionBar (1) + NoticeBanner (0|1)
+  const presetRows = onQuickStatus && !actor.isGuest ? 1 : 0;
+  const listHeight = Math.max(3, height - 6 - introRows - presetRows - noticeRows);
 
   useInput(
     (input, key) => {
@@ -173,9 +184,26 @@ export function LivingRoomScreen({
         onBack?.();
         return;
       }
-      if (key.return || input === 'l') {
+      if (input === 'l') {
         leaveLivingRoom();
         return;
+      }
+      if (key.return) {
+        const target = overview.members[memberCursor];
+        if (target && onVisitPersonalSpace) {
+          onVisitPersonalSpace(target.nickname);
+          return;
+        }
+        leaveLivingRoom();
+        return;
+      }
+      if (onQuickStatus && !actor.isGuest) {
+        const preset = AFK_PRESETS.find(p => p.key === input);
+        if (preset) {
+          onQuickStatus(preset.label);
+          setNotice({ tone: 'success', message: `한 줄 상태를 '${preset.label}'(으)로 설정했어요.` });
+          return;
+        }
       }
       if (input === 'r') {
         if (refresh()) {
@@ -223,6 +251,23 @@ export function LivingRoomScreen({
           <Text color={tokens.fg.primary} wrap="wrap">
             {INTRO_LINE_1}
           </Text>
+          {onQuickStatus && !actor.isGuest ? (
+            <Box flexDirection="row" gap={1} overflow="hidden">
+              <Text color={tokens.ink.ink4}>빠른 상태:</Text>
+              {AFK_PRESETS.map(preset => (
+                <ActionButton
+                  key={preset.key}
+                  tokens={tokens}
+                  shortcut={preset.key}
+                  label={preset.label}
+                  onClick={() => {
+                    onQuickStatus(preset.label);
+                    setNotice({ tone: 'success', message: `한 줄 상태를 '${preset.label}'(으)로 설정했어요.` });
+                  }}
+                />
+              ))}
+            </Box>
+          ) : null}
         </Box>
 
         <Box flexDirection="column" width={contentWidth} marginTop={1} overflow="hidden">
@@ -287,7 +332,10 @@ export function LivingRoomScreen({
                   primary={`${member.status === 'away' ? GLYPHS.away : GLYPHS.online} @${member.nickname}`}
                   right={`${presenceLabel(member.status)} (세션 ${member.activeSessionCount})`}
                   width={contentWidth}
-                  onClick={() => setMemberCursor(actualIdx)}
+                  onClick={() => {
+                    setMemberCursor(actualIdx);
+                    if (onVisitPersonalSpace) onVisitPersonalSpace(member.nickname);
+                  }}
                 />
               );
             })
@@ -298,7 +346,7 @@ export function LivingRoomScreen({
           <PillButton
             tokens={tokens}
             primary
-            label="Enter 로비로 복귀"
+            label="l 로비로 복귀"
             onClick={leaveLivingRoom}
           />
           <ActionButton

@@ -7,6 +7,7 @@ import { inputActions } from '../../ui/Input.js';
 import { ConfirmDialog } from '../components/ConfirmDialog.js';
 import { SecretInput } from '../components/SecretInput.js';
 import type { ThemePalette } from '../components/Themes.js';
+import { formatKstShort } from '../design/format.js';
 import { ClickableBox, copyToTerminalClipboard, usePauseMouseCapture } from '../design/pointer.js';
 import {
   ActionButton,
@@ -820,7 +821,7 @@ export function AccountSecurityScreen({
                   {visibleGrants.map((g, idx) => {
                     const actualIdx = grantWindow.start + idx;
                     const selected = activeField === 'grantsList' && actualIdx === grantIndex;
-                    const stateLabel = g.revokedAt ? '회수됨' : `만료 ${g.expiresAt.slice(0, 16)}`;
+                    const stateLabel = g.revokedAt ? '회수됨' : `만료 ${formatKstShort(g.expiresAt)}`;
                     return (
                       <ListRow
                         key={g.id}
@@ -887,7 +888,7 @@ export function AccountSecurityScreen({
                           selected={selected}
                           primary={`[${r.targetKind}] ${r.targetId}`}
                           secondary={stateText}
-                          right={r.createdAt.slice(0, 10)}
+                          right={formatKstShort(r.createdAt)}
                           width={innerWidth}
                           onClick={() => {
                             setFocusIdx(fields.indexOf('reportsList'));

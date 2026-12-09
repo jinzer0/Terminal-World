@@ -52,8 +52,17 @@ export interface FocusScreenProps {
   width?: number;
   height?: number;
   active?: boolean;
+  onVisitPersonalSpace?: (nickname: string) => void;
   onBack?: () => void;
 }
+
+const GOAL_PRESETS: readonly { label: string; seconds: number; sessionMode?: boolean }[] = [
+  { label: '4h 목표', seconds: 4 * 3600 },
+  { label: '2h 목표', seconds: 2 * 3600 },
+  { label: '6h 목표', seconds: 6 * 3600 },
+  { label: '포모도로 25m', seconds: 25 * 60, sessionMode: true },
+  { label: '포모도로 50m', seconds: 50 * 60, sessionMode: true },
+];
 
 interface NoticeState {
   tone: 'success' | 'warning' | 'error' | 'info';
@@ -122,10 +131,12 @@ export function FocusScreen({
   width = 80,
   height = 22,
   active = true,
+  onVisitPersonalSpace,
   onBack,
 }: FocusScreenProps) {
   const tokens = useMemo(() => resolveDesignTokens(theme), [theme]);
   const [tab, setTab] = useState<FocusTab>('status');
+  const [goalIdx, setGoalIdx] = useState(0);
   const [status, setStatus] = useState<FocusStatusSummary | null>(() =>
     actor.memberId && !actor.isGuest ? focusService.getFocusStatus(actor.memberId) : null,
   );
@@ -278,6 +289,10 @@ export function FocusScreen({
         toggleFocus();
         return;
       }
+      if (tab === 'status' && input === 'g') {
+        setGoalIdx(prev => (prev + 1) % GOAL_PRESETS.length);
+        return;
+      }
       if (tab === 'history') {
         const maxIdx = Math.max(0, historyItems.length - 1);
         if (key.upArrow || input === 'k') {
@@ -313,6 +328,11 @@ export function FocusScreen({
         }
         if (key.pageDown) {
           setRankingCursor(prev => Math.min(maxIdx, prev + bodyHeight));
+          return;
+        }
+        if (key.return && onVisitPersonalSpace) {
+          const target = ranking[rankingCursor];
+          if (target) onVisitPersonalSpace(target.nickname);
         }
       }
     },
@@ -333,7 +353,14 @@ export function FocusScreen({
     .slice(0, 12)
     .reverse()
     .map(s => s.countedSeconds ?? 0);
-  const dailyVisualRatio = status ? Math.min(1, displayedTodayTotalSeconds / (4 * 3600)) : 0;
+  const currentGoal = GOAL_PRESETS[goalIdx] ?? GOAL_PRESETS[0]!;
+  const dailyVisualRatio = status
+    ? Math.min(
+        1,
+        (currentGoal.sessionMode ? displayedElapsedSeconds : displayedTodayTotalSeconds) /
+          currentGoal.seconds,
+      )
+    : 0;
   const maxRankingSeconds = useMemo(
     () => Math.max(1, ...ranking.map(entry => entry.totalSeconds)),
     [ranking],
@@ -419,18 +446,35 @@ export function FocusScreen({
                     tokens={tokens}
                     ratio={dailyVisualRatio}
                     width={gaugeWidth}
-                    label="(4h 기준)"
+                    label={`(${currentGoal.label})`}
                     tone={isRunning ? 'success' : 'accent'}
                   />
                 </Box>
-                <Box marginTop={1}>
+                <Box marginTop={1} flexDirection="row" gap={1}>
                   <PillButton
                     tokens={tokens}
                     primary
                     label={isRunning ? 's 집중 종료' : 's 집중 시작'}
                     onClick={toggleFocus}
                   />
+                  <ActionButton
+                    tokens={tokens}
+                    shortcut="g"
+                    label={currentGoal.label}
+                    onClick={() => setGoalIdx(prev => (prev + 1) % GOAL_PRESETS.length)}
+                  />
                 </Box>
+                {ranking.length > 0 && bodyHeight >= 13 ? (
+                  <Box marginTop={1} overflow="hidden">
+                    <Text color={tokens.ink.ink3} wrap="truncate-end">
+                      오늘 함께 집중 ({ranking.length}명):{' '}
+                      {ranking
+                        .slice(0, 4)
+                        .map(r => `@${r.nickname}(${Math.floor(r.totalSeconds / 60)}m)`)
+                        .join(' · ')}
+                    </Text>
+                  </Box>
+                ) : null}
                 {recentDurations.length > 0 && bodyHeight >= 14 ? (
                   <Box marginTop={1} overflow="hidden">
                     <Text color={tokens.ink.ink3} wrap="truncate-end">
@@ -470,7 +514,7 @@ export function FocusScreen({
                     tokens={tokens}
                     ratio={dailyVisualRatio}
                     width={gaugeWidth}
-                    label="(4h 기준)"
+                    label={`(${currentGoal.label})`}
                     tone={isRunning ? 'success' : 'accent'}
                   />
                 </Box>

@@ -1,26 +1,27 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Box, Text, useInput, usePaste } from 'ink';
+import { Box, Text, useInput } from 'ink';
 import type { ChatMessageRecord, ChatService } from '../../core/chat-service.js';
-import { KST_OFFSET_MS } from '../../core/clock.js';
 import { generateId } from '../../core/crypto.js';
 import { toServiceError } from '../../core/errors.js';
 import type { RealtimeHub } from '../../core/realtime-hub.js';
+import { TextInput } from '../components/TextInput.js';
+import {
+  formatKstDate,
+  formatKstDateHeader,
+  formatKstHm,
+  wrapLinesByWidth,
+} from '../design/format.js';
 import { ClickableBox } from '../design/pointer.js';
 import {
   ActionButton,
-  computeScrollWindow,
+  Divider,
   EmptyState,
   NoticeBanner,
   Panel,
 } from '../design/primitives.js';
 import {
-  displayWidth,
-  dropLastGrapheme,
   GLYPHS,
   resolveDesignTokens,
-  sanitizeDisplayText,
-  sliceByWidth,
-  splitGraphemes,
   truncateByWidth,
   type SemanticTokens,
   type TuiThemeId,
@@ -32,10 +33,17 @@ export interface RoofTopActor {
   role: 'member' | 'admin' | 'guest';
 }
 
+export interface RoofTopParticipant {
+  memberId: string;
+  nickname: string;
+  away?: boolean;
+}
+
 export interface RoofTopScreenProps {
   chatService: ChatService;
   hub?: RealtimeHub;
   actor: RoofTopActor;
+  participants?: readonly RoofTopParticipant[];
   theme?: TuiThemeId;
   width?: number;
   height?: number;
@@ -49,66 +57,29 @@ type RoofTopNotice = {
   message: string;
 } | null;
 
-const CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]/gu;
-
-function sanitizeChatInput(raw: string): string {
-  return raw.replace(/\r\n?/g, ' ').replace(CONTROL_CHARS, '').normalize('NFC');
-}
-
-function wrapLinesByWidth(raw: string, maxWidth: number): string[] {
-  const safe = sanitizeDisplayText(raw);
-  const budget = Math.max(4, maxWidth);
-  const out: string[] = [];
-  for (const paragraph of safe.replace(/\r\n?/g, '\n').split('\n')) {
-    if (!paragraph) {
-      out.push('');
-      continue;
+type ChatVisualRow =
+  | { kind: 'date'; key: string; label: string }
+  | {
+      kind: 'header';
+      key: string;
+      msgIndex: number;
+      msgId: string;
+      authorNickname: string;
+      authorKey: string;
+      isSelf: boolean;
+      timestamp: string;
     }
-    let line = '';
-    let used = 0;
-    for (const seg of splitGraphemes(paragraph)) {
-      const w = displayWidth(seg);
-      if (used + w > budget && line) {
-        out.push(line);
-        line = seg;
-        used = w;
-      } else {
-        line += seg;
-        used += w;
-      }
-    }
-    out.push(line);
-  }
-  return out;
-}
+  | {
+      kind: 'body';
+      key: string;
+      msgIndex: number;
+      msgId: string;
+      isSelf: boolean;
+      text: string;
+    };
 
-function tailByWidth(raw: string, maxWidth: number): string {
-  const safe = sanitizeDisplayText(raw);
-  if (maxWidth <= 0) return '';
-  if (displayWidth(safe) <= maxWidth) return safe;
-  if (maxWidth === 1) return '…';
-  const budget = maxWidth - 1;
-  const segments = splitGraphemes(safe);
-  let used = 0;
-  let keptCount = 0;
-  for (let i = segments.length - 1; i >= 0; i--) {
-    const w = displayWidth(segments[i]!);
-    if (used + w > budget) break;
-    used += w;
-    keptCount++;
-  }
-  const droppedWidth = segments
-    .slice(0, segments.length - keptCount)
-    .reduce((sum, seg) => sum + displayWidth(seg), 0);
-  return `…${sliceByWidth(safe, droppedWidth, budget)}`;
-}
-
-function formatKstHm(iso: string): string {
-  const kst = new Date(new Date(iso).getTime() + KST_OFFSET_MS);
-  const hh = String(kst.getUTCHours()).padStart(2, '0');
-  const mm = String(kst.getUTCMinutes()).padStart(2, '0');
-  return `${hh}:${mm}`;
-}
+const MAX_CHAT_CHARS = 500;
+const SIDEBAR_WIDTH = 22;
 
 function resolveAuthorDotColor(
   tokens: SemanticTokens,
@@ -132,13 +103,79 @@ function resolveAuthorDotColor(
   return palette[hash % palette.length];
 }
 
+function buildChatRows(
+  messages: readonly ChatMessageRecord[],
+  actorMemberId: string | null,
+  bodyWidth: number,
+): ChatVisualRow[] {
+  const rows: ChatVisualRow[] = [];
+  let prevDate = '';
+  let prevAuthorKey = '';
+  let prevSentMs = 0;
+
+  for (let i = 0; i < messages.length; i++) {
+    const msg = messages[i]!;
+    const dateKey = formatKstDate(msg.sentAt);
+    const sentMs = new Date(msg.sentAt).getTime();
+    const authorKey = msg.authorMemberId || msg.authorNickname;
+    const isSelf = Boolean(actorMemberId && msg.authorMemberId === actorMemberId);
+
+    if (dateKey !== prevDate) {
+      rows.push({
+        kind: 'date',
+        key: `date:${dateKey}:${i}`,
+        label: formatKstDateHeader(msg.sentAt),
+      });
+      prevDate = dateKey;
+      prevAuthorKey = '';
+    }
+
+    const withinGroupWindow =
+      prevAuthorKey === authorKey &&
+      !Number.isNaN(sentMs) &&
+      !Number.isNaN(prevSentMs) &&
+      sentMs - prevSentMs <= 5 * 60_000;
+
+    if (!withinGroupWindow) {
+      rows.push({
+        kind: 'header',
+        key: `hdr:${msg.id}`,
+        msgIndex: i,
+        msgId: msg.id,
+        authorNickname: msg.authorNickname,
+        authorKey,
+        isSelf,
+        timestamp: formatKstHm(msg.sentAt),
+      });
+    }
+
+    const wrapped = wrapLinesByWidth(msg.body, Math.max(12, bodyWidth));
+    for (let li = 0; li < wrapped.length; li++) {
+      rows.push({
+        kind: 'body',
+        key: `body:${msg.id}:${li}`,
+        msgIndex: i,
+        msgId: msg.id,
+        isSelf,
+        text: wrapped[li] ?? '',
+      });
+    }
+
+    prevAuthorKey = authorKey;
+    prevSentMs = sentMs;
+  }
+
+  return rows;
+}
+
 export function RoofTopScreen({
   chatService,
   hub,
   actor,
+  participants,
   theme = 'dark',
-  width = 80,
-  height = 22,
+  width = 90,
+  height = 26,
   active = true,
   onBack,
   onReportMessage,
@@ -149,26 +186,41 @@ export function RoofTopScreen({
   const [selectedIndex, setSelectedIndex] = useState<number>(() =>
     Math.max(0, initialMessages.length - 1),
   );
+  const [autoFollow, setAutoFollow] = useState(true);
+  const [unreadCount, setUnreadCount] = useState(0);
   const [composing, setComposing] = useState(false);
   const [draft, setDraft] = useState('');
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [notice, setNotice] = useState<RoofTopNotice>(null);
   const pendingKeyRef = useRef<string | null>(null);
   const loadedServiceRef = useRef(chatService);
+  const autoFollowRef = useRef(autoFollow);
+  autoFollowRef.current = autoFollow;
 
   const isGuest = actor.role === 'guest' || !actor.memberId;
   const isAdmin = actor.role === 'admin' && Boolean(actor.memberId);
 
-  const reloadMessages = useCallback(() => {
-    const next = chatService.listRecentMessages();
-    setMessages(next);
-    setSelectedIndex(prev => Math.max(0, Math.min(prev, Math.max(0, next.length - 1))));
-  }, [chatService]);
+  const reloadMessages = useCallback(
+    (jumpToLatest = false) => {
+      const next = chatService.listRecentMessages();
+      setMessages(next);
+      setSelectedIndex(prev =>
+        jumpToLatest
+          ? Math.max(0, next.length - 1)
+          : Math.max(0, Math.min(prev, Math.max(0, next.length - 1))),
+      );
+      if (jumpToLatest) {
+        setAutoFollow(true);
+        setUnreadCount(0);
+      }
+    },
+    [chatService],
+  );
 
   useEffect(() => {
     if (loadedServiceRef.current !== chatService) {
       loadedServiceRef.current = chatService;
-      reloadMessages();
+      reloadMessages(true);
     }
   }, [chatService, reloadMessages]);
 
@@ -178,7 +230,7 @@ export function RoofTopScreen({
       const p = event.payload;
       setMessages(prev => {
         if (prev.some(m => m.id === p.id)) return prev;
-        const next: ChatMessageRecord[] = [
+        const combined: ChatMessageRecord[] = [
           ...prev,
           {
             id: p.id,
@@ -190,8 +242,18 @@ export function RoofTopScreen({
             expiresAt: p.expiresAt,
             deletedAt: null,
           },
-        ].slice(-100);
-        setSelectedIndex(Math.max(0, next.length - 1));
+        ];
+        const dropped = Math.max(0, combined.length - 100);
+        const next = dropped > 0 ? combined.slice(dropped) : combined;
+        if (autoFollowRef.current) {
+          setSelectedIndex(Math.max(0, next.length - 1));
+          setUnreadCount(0);
+        } else {
+          if (dropped > 0) {
+            setSelectedIndex(idx => Math.max(0, idx - dropped));
+          }
+          setUnreadCount(c => c + 1);
+        }
         return next;
       });
     });
@@ -211,9 +273,18 @@ export function RoofTopScreen({
     };
   }, [hub]);
 
+  const jumpToBottom = useCallback(() => {
+    setSelectedIndex(Math.max(0, messages.length - 1));
+    setAutoFollow(true);
+    setUnreadCount(0);
+  }, [messages.length]);
+
   const submitMessage = useCallback(() => {
     if (isGuest || !actor.memberId) {
       setNotice({ tone: 'warning', message: '게스트는 RoofTop 채팅을 보낼 수 없어요.' });
+      return;
+    }
+    if (!draft.trim()) {
       return;
     }
     const idempotencyKey = pendingKeyRef.current ?? generateId();
@@ -226,30 +297,18 @@ export function RoofTopScreen({
       });
       pendingKeyRef.current = null;
       setDraft('');
-      setComposing(false);
+      // Stay in composing mode for fluid continuous chatting!
       setNotice(
         sent.deduplicated
           ? { tone: 'info', message: '중복 전송이 방지되었어요.' }
           : null,
       );
-      reloadMessages();
+      reloadMessages(true);
     } catch (error) {
       const err = toServiceError(error);
       setNotice({ tone: 'error', message: err.message });
     }
   }, [actor.memberId, chatService, draft, isGuest, reloadMessages]);
-
-  usePaste(
-    pasted => {
-      if (!composing || confirmDeleteId) return;
-      const clean = sanitizeChatInput(pasted);
-      if (clean) {
-        setDraft(prev => prev + clean);
-        setNotice(null);
-      }
-    },
-    { isActive: active && composing && !confirmDeleteId },
-  );
 
   useInput(
     (input, key) => {
@@ -274,27 +333,9 @@ export function RoofTopScreen({
       }
 
       if (composing) {
-        if (key.escape) {
-          pendingKeyRef.current = null;
+        if (key.tab) {
           setComposing(false);
-          setDraft('');
-          setNotice(null);
           return;
-        }
-        if (key.return) {
-          submitMessage();
-          return;
-        }
-        if (key.backspace || key.delete) {
-          setDraft(prev => dropLastGrapheme(prev));
-          return;
-        }
-        if (input && !key.ctrl && !key.meta && !key.tab) {
-          const clean = sanitizeChatInput(input);
-          if (clean) {
-            setDraft(prev => prev + clean);
-            setNotice(null);
-          }
         }
         return;
       }
@@ -304,22 +345,48 @@ export function RoofTopScreen({
         return;
       }
       if (key.upArrow || input === 'k') {
-        setSelectedIndex(prev => Math.max(0, prev - 1));
+        setSelectedIndex(prev => {
+          const next = Math.max(0, prev - 1);
+          if (next < messages.length - 1) setAutoFollow(false);
+          return next;
+        });
         return;
       }
       if (key.downArrow || input === 'j') {
-        setSelectedIndex(prev => Math.min(Math.max(0, messages.length - 1), prev + 1));
+        setSelectedIndex(prev => {
+          const next = Math.min(Math.max(0, messages.length - 1), prev + 1);
+          if (next >= messages.length - 1) {
+            setAutoFollow(true);
+            setUnreadCount(0);
+          }
+          return next;
+        });
         return;
       }
       if (key.pageUp) {
-        setSelectedIndex(prev => Math.max(0, prev - 10));
+        setSelectedIndex(prev => {
+          const next = Math.max(0, prev - 10);
+          if (next < messages.length - 1) setAutoFollow(false);
+          return next;
+        });
         return;
       }
       if (key.pageDown) {
-        setSelectedIndex(prev => Math.min(Math.max(0, messages.length - 1), prev + 10));
+        setSelectedIndex(prev => {
+          const next = Math.min(Math.max(0, messages.length - 1), prev + 10);
+          if (next >= messages.length - 1) {
+            setAutoFollow(true);
+            setUnreadCount(0);
+          }
+          return next;
+        });
         return;
       }
-      if (input === 'c' || input === 'i' || key.return) {
+      if (key.end || input === 'G') {
+        jumpToBottom();
+        return;
+      }
+      if (input === 'c' || input === 'i' || key.return || key.tab) {
         if (isGuest) {
           setNotice({
             tone: 'warning',
@@ -348,222 +415,348 @@ export function RoofTopScreen({
     { isActive: active },
   );
 
-  const selectedMsg = messages[selectedIndex] ?? null;
-  const rowWidth = Math.max(20, width - 2);
-  const rowLeftBudget = Math.max(10, rowWidth - 13);
-  const selectedRowText = selectedMsg
-    ? `@${selectedMsg.authorNickname}: ${selectedMsg.body}`
-    : '';
-  const showLongPreview = Boolean(
-    selectedMsg &&
-      (selectedMsg.body.includes('\n') || displayWidth(selectedRowText) > rowLeftBudget),
-  );
-  const previewStripLines = showLongPreview
-    ? wrapLinesByWidth(selectedRowText, Math.max(16, width - 4)).slice(0, 2)
-    : [];
-  const previewRows = showLongPreview ? Math.max(1, previewStripLines.length) : 0;
-  const bottomBarRows = 1;
-  const hasNotice = Boolean(notice);
-  const listHeight = Math.max(3, height - 1 - bottomBarRows - previewRows - (hasNotice ? 1 : 0));
+  const showSidebar = Boolean(participants && width >= 96);
+  const feedPanelWidth = showSidebar ? Math.max(40, width - SIDEBAR_WIDTH) : width;
+  const rowWidth = Math.max(24, feedPanelWidth - 2);
+  const bodyWrapWidth = Math.max(16, rowWidth - 6);
 
-  const scrollWindow = computeScrollWindow(messages.length, selectedIndex, listHeight);
+  const visualRows = useMemo(
+    () => buildChatRows(messages, actor.memberId, bodyWrapWidth),
+    [messages, actor.memberId, bodyWrapWidth],
+  );
+
+  const hasNotice = Boolean(notice);
+  const showUnreadPill = unreadCount > 0 && !autoFollow;
+  const composerRows = 1;
+  const actionBarRows = 1;
+  const feedHeight = Math.max(
+    4,
+    height - 1 - composerRows - actionBarRows - (showUnreadPill ? 1 : 0) - (hasNotice ? 1 : 0),
+  );
+
+  // Determine visible visual rows anchored to selectedIndex (or bottom when autoFollowing)
+  const visibleRows = useMemo(() => {
+    if (visualRows.length <= feedHeight) return visualRows;
+    if (autoFollow) {
+      return visualRows.slice(visualRows.length - feedHeight);
+    }
+    // Keep selected message's rows inside the viewport
+    let anchorRow = visualRows.length - 1;
+    for (let i = visualRows.length - 1; i >= 0; i--) {
+      const r = visualRows[i]!;
+      if (r.kind !== 'date' && r.msgIndex === selectedIndex) {
+        anchorRow = i;
+        break;
+      }
+    }
+    const half = Math.floor(feedHeight / 2);
+    const maxStart = Math.max(0, visualRows.length - feedHeight);
+    const start = Math.max(0, Math.min(anchorRow - half, maxStart));
+    return visualRows.slice(start, start + feedHeight);
+  }, [visualRows, feedHeight, autoFollow, selectedIndex]);
+
   const actorLabel = actor.nickname ? `@${actor.nickname}` : '게스트(읽기 전용)';
   const rightMeta =
     messages.length > 0
-      ? `${actorLabel} · ${scrollWindow.positionLabel}`
+      ? `${actorLabel} · ${selectedIndex + 1}/${messages.length}${autoFollow ? ' · LIVE' : ''}`
       : `${actorLabel} · 0건`;
 
-  const composerHint = rowWidth >= 46 ? 'Enter 전송 · Esc 취소' : 'Enter·Esc';
-  const composerHintWidth = displayWidth(composerHint);
-  const draftBudget = Math.max(6, rowWidth - 2 - 2 - 1 - composerHintWidth - 2);
-  const clippedDraft = tailByWidth(draft, draftBudget);
+  const selectedMsg = messages[selectedIndex] ?? null;
 
   return (
     <Box flexDirection="column" width={width} height={height} overflow="hidden">
-      <Panel
-        tokens={tokens}
-        title="RoofTop · 실시간 채팅"
-        subtitle={width >= 88 ? '최근 100건 · 14일 보관' : undefined}
-        rightMeta={rightMeta}
-        focused={!composing}
-        flexGrow={1}
-      >
-        <ClickableBox
-          flexDirection="column"
-          height={listHeight}
-          overflow="hidden"
-          onWheel={dir => {
-            setSelectedIndex(prev =>
-              Math.max(0, Math.min(Math.max(0, messages.length - 1), prev + dir)),
-            );
-          }}
+      <Box flexDirection="row" flexGrow={1} overflow="hidden">
+        <Panel
+          tokens={tokens}
+          title="RoofTop · 실시간 채팅"
+          subtitle={feedPanelWidth >= 72 ? '최근 100건 · 14일 보관' : undefined}
+          rightMeta={rightMeta}
+          focused={!composing}
+          width={showSidebar ? feedPanelWidth : undefined}
+          flexGrow={showSidebar ? 0 : 1}
         >
-          {messages.length === 0 ? (
-            <EmptyState
-              tokens={tokens}
-              title="아직 RoofTop 메시지가 없어요."
-              hint={
-                isGuest
-                  ? '로그인 후 채팅에 참여할 수 있습니다.'
-                  : 'Enter 또는 c 키를 눌러 첫 인사를 남겨보세요.'
-              }
-            />
-          ) : (
-            messages.slice(scrollWindow.start, scrollWindow.end).map((msg, idx) => {
-              const actualIndex = scrollWindow.start + idx;
-              const selected = actualIndex === selectedIndex;
-              const isSelf = Boolean(actor.memberId && msg.authorMemberId === actor.memberId);
-              const dotColor = resolveAuthorDotColor(
-                tokens,
-                msg.authorMemberId || msg.authorNickname,
-                isSelf,
-              );
-              const authorHandle = truncateByWidth(`@${msg.authorNickname}`, 20);
-              const timestamp = formatKstHm(msg.sentAt);
-              const bodySource = sanitizeDisplayText(msg.body).replace(/\s+/g, ' ');
-              const prefixWidth = 2 + 2 + displayWidth(authorHandle) + 1;
-              const timestampWidth = displayWidth(timestamp) + 1;
-              const bodyBudget = Math.max(4, rowWidth - prefixWidth - timestampWidth);
-              const clippedBody = truncateByWidth(bodySource, bodyBudget);
-
-              return (
-                <ClickableBox
-                  key={msg.id}
-                  flexDirection="row"
-                  justifyContent="space-between"
-                  width={rowWidth}
-                  backgroundColor={selected && !tokens.noColor ? tokens.surface.active : undefined}
-                  overflow="hidden"
-                  onClick={() => setSelectedIndex(actualIndex)}
-                >
-                  <Box flexDirection="row" overflow="hidden">
-                    <Text
-                      bold={selected}
-                      inverse={selected && tokens.noColor}
-                      color={selected ? tokens.accent.primary : tokens.ink.ink4}
-                    >
-                      {selected ? `${GLYPHS.accentBar} ` : '  '}
-                    </Text>
-                    <Text color={dotColor}>{GLYPHS.online} </Text>
-                    <Text
-                      bold
-                      inverse={selected && tokens.noColor}
-                      color={selected ? tokens.accent.primary : tokens.ink.ink1}
-                    >
-                      {authorHandle}
-                    </Text>
-                    <Text
-                      inverse={selected && tokens.noColor}
-                      color={selected ? tokens.ink.ink1 : tokens.ink.ink2}
-                      wrap="truncate-end"
-                    >
-                      {' '}
-                      {clippedBody}
-                    </Text>
-                  </Box>
-                  <Box flexShrink={0}>
-                    <Text color={selected ? tokens.ink.ink3 : tokens.ink.ink4}>
-                      {' '}
-                      {timestamp}
-                    </Text>
-                  </Box>
-                </ClickableBox>
-              );
-            })
-          )}
-        </ClickableBox>
-
-        {showLongPreview ? (
-          <Box
+          {/* Bottom-anchored multi-line chat timeline */}
+          <ClickableBox
             flexDirection="column"
-            height={previewRows}
-            paddingX={1}
-            backgroundColor={tokens.surface.card}
+            height={feedHeight}
+            justifyContent={messages.length === 0 ? 'flex-start' : 'flex-end'}
             overflow="hidden"
+            onWheel={dir => {
+              setSelectedIndex(prev => {
+                const next = Math.max(0, Math.min(Math.max(0, messages.length - 1), prev + dir));
+                if (next < messages.length - 1) setAutoFollow(false);
+                else {
+                  setAutoFollow(true);
+                  setUnreadCount(0);
+                }
+                return next;
+              });
+            }}
           >
-            {previewStripLines.map((line, i) => (
-              <Text key={i} color={tokens.ink.ink2} wrap="truncate-end">
-                {i === 0 ? `${GLYPHS.accentBar} ` : '  '}
-                {truncateByWidth(line, Math.max(12, width - 6))}
-              </Text>
-            ))}
-          </Box>
-        ) : null}
-
-        {confirmDeleteId ? (
-          <NoticeBanner
-            tokens={tokens}
-            tone="error"
-            message="선택한 메시지를 삭제할까요? [Enter/y] 확인 · [Esc/n] 취소"
-          />
-        ) : composing ? (
-          <Box
-            flexDirection="row"
-            justifyContent="space-between"
-            width={rowWidth}
-            paddingX={1}
-            backgroundColor={tokens.noColor ? undefined : tokens.surface.active}
-            overflow="hidden"
-          >
-            <Box flexDirection="row" overflow="hidden">
-              <Text color={tokens.accent.primary} bold>
-                {GLYPHS.accentBar}{' '}
-              </Text>
-              <Text color={tokens.ink.ink1} wrap="truncate-end">
-                {clippedDraft}
-                <Text color={tokens.accent.primary}>█</Text>
-              </Text>
-            </Box>
-            <Box flexShrink={0}>
-              <Text color={tokens.ink.ink4}>
-                {'  '}
-                {composerHint}
-              </Text>
-            </Box>
-          </Box>
-        ) : (
-          <Box flexDirection="row" gap={1} overflow="hidden">
-            {!isGuest ? (
-              <ActionButton
+            {messages.length === 0 ? (
+              <EmptyState
                 tokens={tokens}
-                shortcut="Enter/c"
-                label="작성"
-                active
-                onClick={() => {
-                  setComposing(true);
-                  setNotice(null);
-                }}
+                title="아직 RoofTop 메시지가 없어요."
+                hint={
+                  isGuest
+                    ? '로그인 후 채팅에 참여할 수 있습니다.'
+                    : 'Enter 또는 c 키를 눌러 첫 인사를 남겨보세요.'
+                }
               />
             ) : (
-              <Text color={tokens.ink.ink4}>게스트 읽기 전용</Text>
+              visibleRows.map(row => {
+                if (row.kind === 'date') {
+                  const sideLen = Math.max(3, Math.floor((rowWidth - row.label.length - 4) / 2));
+                  return (
+                    <Box key={row.key} justifyContent="center" overflow="hidden">
+                      <Text color={tokens.ink.ink4} wrap="truncate-end">
+                        {'─'.repeat(sideLen)} {row.label} {'─'.repeat(sideLen)}
+                      </Text>
+                    </Box>
+                  );
+                }
+
+                const isSelected = !composing && row.msgIndex === selectedIndex;
+                const rowBg = tokens.noColor
+                  ? undefined
+                  : isSelected
+                    ? tokens.surface.active
+                    : row.isSelf
+                      ? tokens.surface.card
+                      : undefined;
+                const leadBar = isSelected
+                  ? `${GLYPHS.accentBar} `
+                  : row.isSelf
+                    ? `${GLYPHS.accentBar} `
+                    : '  ';
+                const leadColor = isSelected
+                  ? tokens.accent.primary
+                  : row.isSelf
+                    ? tokens.accent.secondary
+                    : tokens.ink.ink5;
+
+                if (row.kind === 'header') {
+                  const dotColor = resolveAuthorDotColor(tokens, row.authorKey, row.isSelf);
+                  const authorHandle = truncateByWidth(`@${row.authorNickname}`, 22);
+                  return (
+                    <ClickableBox
+                      key={row.key}
+                      flexDirection="row"
+                      justifyContent="space-between"
+                      width={rowWidth}
+                      backgroundColor={rowBg}
+                      overflow="hidden"
+                      onClick={() => {
+                        setComposing(false);
+                        setSelectedIndex(row.msgIndex);
+                        if (row.msgIndex < messages.length - 1) setAutoFollow(false);
+                      }}
+                    >
+                      <Box flexDirection="row" overflow="hidden">
+                        <Text color={leadColor} bold={isSelected}>
+                          {leadBar}
+                        </Text>
+                        <Text color={dotColor}>{GLYPHS.online} </Text>
+                        <Text
+                          bold
+                          inverse={isSelected && tokens.noColor}
+                          color={
+                            isSelected || row.isSelf ? tokens.accent.primary : tokens.ink.ink1
+                          }
+                        >
+                          {authorHandle}
+                        </Text>
+                        {row.isSelf ? (
+                          <Text color={tokens.ink.ink4}> (나)</Text>
+                        ) : null}
+                      </Box>
+                      <Box flexShrink={0}>
+                        <Text color={tokens.ink.ink4}>{row.timestamp} </Text>
+                      </Box>
+                    </ClickableBox>
+                  );
+                }
+
+                return (
+                  <ClickableBox
+                    key={row.key}
+                    flexDirection="row"
+                    width={rowWidth}
+                    backgroundColor={rowBg}
+                    overflow="hidden"
+                    onClick={() => {
+                      setComposing(false);
+                      setSelectedIndex(row.msgIndex);
+                      if (row.msgIndex < messages.length - 1) setAutoFollow(false);
+                    }}
+                  >
+                    <Text color={leadColor} bold={isSelected}>
+                      {leadBar}
+                    </Text>
+                    <Text
+                      inverse={isSelected && tokens.noColor}
+                      color={isSelected || row.isSelf ? tokens.ink.ink1 : tokens.ink.ink2}
+                      wrap="truncate-end"
+                    >
+                      {'  '}
+                      {row.text}
+                    </Text>
+                  </ClickableBox>
+                );
+              })
             )}
-            {isAdmin && messages[selectedIndex] ? (
-              <ActionButton
-                tokens={tokens}
-                shortcut="d"
-                label="삭제"
-                tone="danger"
-                onClick={() => {
-                  const target = messages[selectedIndex];
-                  if (target) setConfirmDeleteId(target.id);
-                }}
-              />
+          </ClickableBox>
+
+          {/* Unread new messages pill when scrolled up */}
+          {showUnreadPill ? (
+            <ClickableBox
+              onClick={jumpToBottom}
+              justifyContent="center"
+              backgroundColor={tokens.noColor ? undefined : tokens.surface.active}
+              overflow="hidden"
+            >
+              <Text bold color={tokens.accent.primary}>
+                ↓ 새 메시지 {unreadCount}건 (End/G 키로 맨 아래로 이동)
+              </Text>
+            </ClickableBox>
+          ) : null}
+
+          {/* Delete confirm or Persistent Chat Composer */}
+          {confirmDeleteId ? (
+            <NoticeBanner
+              tokens={tokens}
+              tone="error"
+              message="선택한 메시지를 삭제할까요? [Enter/y] 확인 · [Esc/n] 취소"
+            />
+          ) : isGuest ? (
+            <Box
+              paddingX={1}
+              backgroundColor={tokens.noColor ? undefined : tokens.surface.card}
+              overflow="hidden"
+            >
+              <Text color={tokens.ink.ink4} wrap="truncate-end">
+                {GLYPHS.info} 게스트 읽기 전용 모드 · 로그인 후 RoofTop 채팅에 참여할 수 있습니다.
+              </Text>
+            </Box>
+          ) : (
+            <TextInput
+              value={draft}
+              onChange={next => {
+                setDraft(next);
+                setNotice(null);
+              }}
+              focused={active && composing && !confirmDeleteId}
+              placeholder="Enter 또는 c 를 눌러 메시지 입력 (전송 후에도 연속 입력)..."
+              prefix={composing ? `${GLYPHS.accentBar} › ` : '  › '}
+              rightHint={
+                composing
+                  ? rowWidth >= 56
+                    ? 'Enter 전송 · Esc 탐색'
+                    : 'Enter·Esc'
+                  : 'Enter 입력'
+              }
+              maxLength={MAX_CHAT_CHARS}
+              showCounter={composing}
+              width={rowWidth}
+              tokens={tokens}
+              onFocus={() => {
+                setComposing(true);
+                setNotice(null);
+              }}
+              onSubmit={submitMessage}
+              onEscape={() => {
+                pendingKeyRef.current = null;
+                setComposing(false);
+                setNotice(null);
+              }}
+            />
+          )}
+
+          {/* Compact Action Strip */}
+          <Box flexDirection="row" justifyContent="space-between" overflow="hidden">
+            <Box flexDirection="row" gap={1} overflow="hidden">
+              {!isGuest ? (
+                <ActionButton
+                  tokens={tokens}
+                  shortcut={composing ? 'Esc' : 'Enter/c'}
+                  label={composing ? '메시지 탐색' : '입력'}
+                  active={!composing}
+                  onClick={() => {
+                    setComposing(prev => !prev);
+                    setNotice(null);
+                  }}
+                />
+              ) : null}
+              {isAdmin && selectedMsg ? (
+                <ActionButton
+                  tokens={tokens}
+                  shortcut="d"
+                  label="삭제"
+                  tone="danger"
+                  onClick={() => setConfirmDeleteId(selectedMsg.id)}
+                />
+              ) : null}
+              {!isGuest && onReportMessage && selectedMsg ? (
+                <ActionButton
+                  tokens={tokens}
+                  shortcut="r"
+                  label="신고"
+                  onClick={() => onReportMessage(selectedMsg.id, selectedMsg.authorNickname)}
+                />
+              ) : null}
+              {onBack ? <ActionButton tokens={tokens} shortcut="Esc" label="복귀" onClick={onBack} /> : null}
+            </Box>
+            {!composing && messages.length > 0 ? (
+              <Text color={tokens.ink.ink4} wrap="truncate-end">
+                ↑↓ 선택 · End 최신
+              </Text>
             ) : null}
-            {!isGuest && onReportMessage && messages[selectedIndex] ? (
-              <ActionButton
-                tokens={tokens}
-                shortcut="r"
-                label="신고"
-                onClick={() => {
-                  const target = messages[selectedIndex];
-                  if (target) onReportMessage(target.id, target.authorNickname);
-                }}
-              />
-            ) : null}
-            {onBack ? <ActionButton tokens={tokens} shortcut="Esc" label="복귀" onClick={onBack} /> : null}
           </Box>
-        )}
-      </Panel>
+        </Panel>
+
+        {/* Wide/Ultrawide Participant Sidebar */}
+        {showSidebar && participants ? (
+          <Box
+            flexDirection="column"
+            width={SIDEBAR_WIDTH}
+            height={height - (hasNotice ? 1 : 0)}
+            backgroundColor={tokens.surface.rail}
+            paddingX={1}
+            paddingY={0}
+            flexShrink={0}
+            overflow="hidden"
+          >
+            <Text bold color={tokens.ink.ink3}>
+              접속 참여자 ({participants.length})
+            </Text>
+            <Divider tokens={tokens} width={SIDEBAR_WIDTH - 2} />
+            {participants.length === 0 ? (
+              <Text color={tokens.ink.ink4}>접속자 정보 없음</Text>
+            ) : (
+              participants.slice(0, Math.max(4, height - 5)).map(p => {
+                const isMe = Boolean(actor.memberId && p.memberId === actor.memberId);
+                return (
+                  <Text
+                    key={p.memberId}
+                    color={
+                      isMe
+                        ? tokens.accent.primary
+                        : p.away
+                          ? tokens.status.warning
+                          : tokens.status.success
+                    }
+                    bold={isMe}
+                    wrap="truncate-end"
+                  >
+                    {p.away ? GLYPHS.away : GLYPHS.online}{' '}
+                    {truncateByWidth(`@${p.nickname}${isMe ? ' (나)' : ''}`, SIDEBAR_WIDTH - 4)}
+                  </Text>
+                );
+              })
+            )}
+          </Box>
+        ) : null}
+      </Box>
 
       {notice ? <NoticeBanner tokens={tokens} tone={notice.tone} message={notice.message} /> : null}
     </Box>

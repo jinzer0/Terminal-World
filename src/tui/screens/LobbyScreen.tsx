@@ -1,9 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Box, Text, useInput, usePaste } from 'ink';
+import { Box, Text, useInput } from 'ink';
 import type { MemberRecord } from '../../core/auth-service.js';
 import { ServiceError } from '../../core/errors.js';
 import type { NoticeRecord, NoticeService } from '../../core/notice-service.js';
 import { ConfirmDialog } from '../components/ConfirmDialog.js';
+import { MarkdownLineView } from '../components/MarkdownPreview.js';
+import { MultilineInput } from '../components/MultilineInput.js';
+import { TextInput } from '../components/TextInput.js';
+import { formatKstShort, wrapLinesByWidth } from '../design/format.js';
 import { ClickableBox, ModalBackdrop } from '../design/pointer.js';
 import {
   ActionButton,
@@ -17,17 +21,13 @@ import {
   StatusBadge,
 } from '../design/primitives.js';
 import {
-  displayWidth,
-  dropLastGrapheme,
   GLYPHS,
   LAYOUT,
   resolveDesignTokens,
-  sanitizeDisplayText,
-  sliceByWidth,
-  splitGraphemes,
   truncateByWidth,
   type TuiThemeId,
 } from '../design/tokens.js';
+import { buildRawMarkdownLines, parseMarkdownToLines } from '../markdown/parser.js';
 
 export interface LobbyPresenceSummary {
   onlineMembers: Array<{ memberId: string; nickname: string }>;
@@ -43,69 +43,11 @@ export interface LobbyScreenProps {
   width?: number;
   height?: number;
   active?: boolean;
+  onVisitPersonalSpace?: (nickname: string) => void;
   onBack: () => void;
 }
 
 type LobbyMode = 'list' | 'detail' | 'create' | 'edit';
-
-const CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]/gu;
-const MULTILINE_CONTROL_CHARS = /[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]/gu;
-
-function sanitizeSingleLineInput(raw: string): string {
-  return raw.replace(/\r\n?/g, ' ').replace(CONTROL_CHARS, '').normalize('NFC');
-}
-
-function sanitizeMultilineInput(raw: string): string {
-  return raw.replace(/\r\n?/g, '\n').replace(MULTILINE_CONTROL_CHARS, '').normalize('NFC');
-}
-
-function wrapLinesByWidth(raw: string, maxWidth: number): string[] {
-  const safe = sanitizeDisplayText(raw);
-  const budget = Math.max(4, maxWidth);
-  const out: string[] = [];
-  for (const paragraph of safe.replace(/\r\n?/g, '\n').split('\n')) {
-    if (!paragraph) {
-      out.push('');
-      continue;
-    }
-    let line = '';
-    let used = 0;
-    for (const seg of splitGraphemes(paragraph)) {
-      const w = displayWidth(seg);
-      if (used + w > budget && line) {
-        out.push(line);
-        line = seg;
-        used = w;
-      } else {
-        line += seg;
-        used += w;
-      }
-    }
-    out.push(line);
-  }
-  return out;
-}
-
-function tailByWidth(raw: string, maxWidth: number): string {
-  const safe = sanitizeDisplayText(raw);
-  if (maxWidth <= 0) return '';
-  if (displayWidth(safe) <= maxWidth) return safe;
-  if (maxWidth === 1) return '…';
-  const budget = maxWidth - 1;
-  const segments = splitGraphemes(safe);
-  let used = 0;
-  let keptCount = 0;
-  for (let i = segments.length - 1; i >= 0; i--) {
-    const w = displayWidth(segments[i]!);
-    if (used + w > budget) break;
-    used += w;
-    keptCount++;
-  }
-  const droppedWidth = segments
-    .slice(0, segments.length - keptCount)
-    .reduce((sum, seg) => sum + displayWidth(seg), 0);
-  return `…${sliceByWidth(safe, droppedWidth, budget)}`;
-}
 
 function formatError(err: unknown): string {
   if (err instanceof ServiceError) return err.message;
@@ -121,6 +63,7 @@ export function LobbyScreen({
   width = 96,
   height = 26,
   active = true,
+  onVisitPersonalSpace,
   onBack,
 }: LobbyScreenProps) {
   const tokens = useMemo(() => resolveDesignTokens(theme), [theme]);
@@ -135,6 +78,7 @@ export function LobbyScreen({
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [selectedNotice, setSelectedNotice] = useState<NoticeRecord | null>(null);
   const [detailScrollOffset, setDetailScrollOffset] = useState(0);
+  const [detailViewMode, setDetailViewMode] = useState<'preview' | 'raw'>('preview');
   const [confirmEndOpen, setConfirmEndOpen] = useState(false);
   const [includeEnded, setIncludeEnded] = useState(false);
   const [formField, setFormField] = useState<'title' | 'body'>('title');
@@ -173,11 +117,13 @@ export function LobbyScreen({
 
   const detailReadingWidth = Math.min(LAYOUT.maxReadingWidth, Math.max(20, width - 4));
   const detailBodyHeight = Math.max(3, mainHeight - 5);
-  const detailLines = useMemo(
-    () => (selectedNotice ? wrapLinesByWidth(selectedNotice.body, detailReadingWidth) : []),
-    [selectedNotice, detailReadingWidth],
-  );
-  const maxDetailScroll = Math.max(0, detailLines.length - detailBodyHeight);
+  const detailMdLines = useMemo(() => {
+    if (!selectedNotice) return [];
+    return detailViewMode === 'raw'
+      ? buildRawMarkdownLines(selectedNotice.body, detailReadingWidth)
+      : parseMarkdownToLines(selectedNotice.body, detailReadingWidth, { noColor: tokens.noColor });
+  }, [selectedNotice, detailReadingWidth, detailViewMode, tokens.noColor]);
+  const maxDetailScroll = Math.max(0, detailMdLines.length - detailBodyHeight);
   const clampedDetailScroll = Math.max(0, Math.min(detailScrollOffset, maxDetailScroll));
 
   const saveNoticeForm = useCallback(() => {
@@ -268,20 +214,6 @@ export function LobbyScreen({
     }
   }, [currentMember, noticeService, refreshNotices, selectedNotice]);
 
-  usePaste(
-    pasted => {
-      if (mode !== 'create' && mode !== 'edit') return;
-      if (formField === 'title') {
-        const clean = sanitizeSingleLineInput(pasted);
-        if (clean) setDraftTitle(prev => prev + clean);
-      } else {
-        const clean = sanitizeMultilineInput(pasted);
-        if (clean) setDraftBody(prev => prev + clean);
-      }
-    },
-    { isActive: active && !confirmEndOpen && (mode === 'create' || mode === 'edit') },
-  );
-
   useInput(
     (input, key) => {
       if (mode === 'create' || mode === 'edit') {
@@ -298,31 +230,6 @@ export function LobbyScreen({
           saveNoticeForm();
           return;
         }
-        if (key.backspace || key.delete) {
-          if (formField === 'title') {
-            setDraftTitle(prev => dropLastGrapheme(prev));
-          } else {
-            setDraftBody(prev => dropLastGrapheme(prev));
-          }
-          return;
-        }
-        if (key.return) {
-          if (formField === 'title') {
-            setFormField('body');
-          } else {
-            setDraftBody(prev => `${prev}\n`);
-          }
-          return;
-        }
-        if (input && !key.ctrl && !key.meta) {
-          if (formField === 'title') {
-            const clean = sanitizeSingleLineInput(input);
-            if (clean) setDraftTitle(prev => prev + clean);
-          } else {
-            const clean = sanitizeMultilineInput(input);
-            if (clean) setDraftBody(prev => prev + clean);
-          }
-        }
         return;
       }
 
@@ -330,6 +237,11 @@ export function LobbyScreen({
         if (key.escape) {
           setMode('list');
           setErrorMessage('');
+          return;
+        }
+        if (input === 'v') {
+          setDetailViewMode(prev => (prev === 'preview' ? 'raw' : 'preview'));
+          setDetailScrollOffset(0);
           return;
         }
         if (key.upArrow || input === 'k') {
@@ -437,13 +349,8 @@ export function LobbyScreen({
       ? previewLines.slice(0, Math.max(1, previewBodyHeight - 1))
       : previewLines;
 
-  const formBodyHeight = Math.max(3, mainHeight - 6);
-  const formInnerWidth = Math.max(16, width - 8);
-  const formBodyLines = wrapLinesByWidth(
-    `${draftBody}${formField === 'body' ? '█' : ''}`,
-    formInnerWidth,
-  );
-  const visibleFormBodyLines = formBodyLines.slice(-formBodyHeight);
+  const formBodyHeight = Math.max(4, mainHeight - 7);
+  const formInnerWidth = Math.max(24, width - 4);
 
   return (
     <Box flexDirection="column" width={width} height={height} overflow="hidden">
@@ -479,11 +386,27 @@ export function LobbyScreen({
           </Box>
         </Box>
         <Box justifyContent="space-between" overflow="hidden">
-          <Text color={tokens.ink.ink2} wrap="truncate-end">
-            {presence.onlineMembers.length > 0
-              ? `${GLYPHS.online} ${presence.onlineMembers.map(m => `@${m.nickname}`).join(', ')}`
-              : `${GLYPHS.info} 현재 온라인 회원이 없습니다.`}
-          </Text>
+          {presence.onlineMembers.length > 0 ? (
+            <Box flexDirection="row" gap={1} overflow="hidden">
+              <Text color={tokens.status.success}>{GLYPHS.online}</Text>
+              {presence.onlineMembers.slice(0, 8).map(m =>
+                onVisitPersonalSpace ? (
+                  <ClickableBox key={m.memberId} onClick={() => onVisitPersonalSpace(m.nickname)}>
+                    <Text color={tokens.ink.ink2}>@{m.nickname}</Text>
+                  </ClickableBox>
+                ) : (
+                  <Text key={m.memberId} color={tokens.ink.ink2}>@{m.nickname}</Text>
+                ),
+              )}
+              {presence.onlineMembers.length > 8 ? (
+                <Text color={tokens.ink.ink4}>+{presence.onlineMembers.length - 8}</Text>
+              ) : null}
+            </Box>
+          ) : (
+            <Text color={tokens.ink.ink2} wrap="truncate-end">
+              {GLYPHS.info} 현재 온라인 회원이 없습니다.
+            </Text>
+          )}
           {presence.awayMembers.length > 0 ? (
             <Text color={tokens.status.warning} wrap="truncate-end">
               {GLYPHS.away} {presence.awayMembers.map(m => `@${m.nickname}`).join(', ')}
@@ -593,7 +516,7 @@ export function LobbyScreen({
                       />
                     </Box>
                     <Text color={tokens.ink.ink3} wrap="truncate-end">
-                      @{previewNotice.authorNickname} {GLYPHS.dot} {previewNotice.createdAt}
+                      @{previewNotice.authorNickname} {GLYPHS.dot} {formatKstShort(previewNotice.createdAt)}
                     </Text>
                     <Divider tokens={tokens} width={Math.max(16, width - listWidth - 6)} />
                     <Box flexDirection="column" height={previewBodyHeight} overflow="hidden">
@@ -623,16 +546,16 @@ export function LobbyScreen({
             title={truncateByWidth(selectedNotice.title, Math.max(20, width - 34))}
             subtitle={selectedNotice.publicationState === 'published' ? '게시 중' : '종료'}
             rightMeta={
-              detailLines.length > detailBodyHeight
-                ? `@${selectedNotice.authorNickname} · ${clampedDetailScroll + 1}-${Math.min(detailLines.length, clampedDetailScroll + detailBodyHeight)}/${detailLines.length}줄 ↑↓`
-                : `@${selectedNotice.authorNickname}`
+              detailMdLines.length > detailBodyHeight
+                ? `@${selectedNotice.authorNickname} · ${detailViewMode === 'preview' ? 'MD' : 'Raw'} · ${clampedDetailScroll + 1}-${Math.min(detailMdLines.length, clampedDetailScroll + detailBodyHeight)}/${detailMdLines.length}줄`
+                : `@${selectedNotice.authorNickname} · ${detailViewMode === 'preview' ? 'MD' : 'Raw'}`
             }
             focused
             flexGrow={1}
           >
             <Text color={tokens.ink.ink3} wrap="truncate-end">
-              작성 시각: {selectedNotice.createdAt}
-              {selectedNotice.endedAt ? ` ${GLYPHS.dot} 종료: ${selectedNotice.endedAt}` : ''}
+              작성: {formatKstShort(selectedNotice.createdAt)} KST
+              {selectedNotice.endedAt ? ` ${GLYPHS.dot} 종료: ${formatKstShort(selectedNotice.endedAt)} KST` : ''}
             </Text>
             <Divider tokens={tokens} width={Math.max(20, width - 6)} />
             <ClickableBox
@@ -644,15 +567,22 @@ export function LobbyScreen({
                 setDetailScrollOffset(prev => Math.max(0, Math.min(maxDetailScroll, prev + dir)));
               }}
             >
-              {detailLines
+              {detailMdLines
                 .slice(clampedDetailScroll, clampedDetailScroll + detailBodyHeight)
                 .map((line, idx) => (
-                  <Text key={clampedDetailScroll + idx} color={tokens.ink.ink1} wrap="truncate-end">
-                    {line || ' '}
-                  </Text>
+                  <MarkdownLineView key={clampedDetailScroll + idx} line={line} tokens={tokens} />
                 ))}
             </ClickableBox>
             <Box marginTop={1} flexDirection="row" gap={1} overflow="hidden">
+              <ActionButton
+                tokens={tokens}
+                shortcut="v"
+                label={detailViewMode === 'preview' ? 'Raw MD' : 'MD Preview'}
+                onClick={() => {
+                  setDetailViewMode(prev => (prev === 'preview' ? 'raw' : 'preview'));
+                  setDetailScrollOffset(0);
+                }}
+              />
               {isAdmin && currentMember ? (
                 <ActionButton
                   tokens={tokens}
@@ -687,59 +617,42 @@ export function LobbyScreen({
           <Panel
             tokens={tokens}
             title={mode === 'create' ? '새 공지 작성' : '공지 수정'}
-            subtitle="편집 모드"
+            subtitle="편집 모드 (Markdown 지원)"
             focused
             flexGrow={1}
           >
-            <ClickableBox
-              onClick={() => setFormField('title')}
-              backgroundColor={
-                formField === 'title' && !tokens.noColor ? tokens.surface.active : undefined
-              }
-            >
-              <Text
-                color={formField === 'title' ? tokens.accent.primary : tokens.ink.ink2}
-                bold={formField === 'title'}
-                inverse={formField === 'title' && tokens.noColor}
-                wrap="truncate-end"
-              >
-                {formField === 'title' ? `${GLYPHS.pointer} ${GLYPHS.accentBar} ` : '    '}
-                제목: {tailByWidth(draftTitle, Math.max(12, width - 16))}
-                {formField === 'title' ? '█' : ''}
-              </Text>
-            </ClickableBox>
+            <Text color={formField === 'title' ? tokens.accent.primary : tokens.ink.ink3} bold={formField === 'title'}>
+              제목
+            </Text>
+            <TextInput
+              value={draftTitle}
+              onChange={setDraftTitle}
+              focused={active && !confirmEndOpen && formField === 'title'}
+              placeholder="공지 제목을 입력하세요"
+              maxLength={100}
+              showCounter
+              width={formInnerWidth}
+              tokens={tokens}
+              onFocus={() => setFormField('title')}
+              onSubmit={() => setFormField('body')}
+            />
             <Box marginTop={1} flexDirection="column">
-              <ClickableBox
-                onClick={() => setFormField('body')}
-                backgroundColor={
-                  formField === 'body' && !tokens.noColor ? tokens.surface.active : undefined
-                }
+              <Text
+                color={formField === 'body' ? tokens.accent.primary : tokens.ink.ink3}
+                bold={formField === 'body'}
               >
-                <Text
-                  color={formField === 'body' ? tokens.accent.primary : tokens.ink.ink2}
-                  bold={formField === 'body'}
-                  inverse={formField === 'body' && tokens.noColor}
-                >
-                  {formField === 'body' ? `${GLYPHS.pointer} ${GLYPHS.accentBar} ` : '    '}
-                  본문:
-                </Text>
-              </ClickableBox>
-              <Box
-                flexDirection="column"
-                height={formBodyHeight}
-                paddingLeft={4}
-                overflow="hidden"
-              >
-                {visibleFormBodyLines.map((line, i) => (
-                  <Text
-                    key={i}
-                    color={formField === 'body' ? tokens.ink.ink1 : tokens.ink.ink3}
-                    wrap="truncate-end"
-                  >
-                    {line || ' '}
-                  </Text>
-                ))}
-              </Box>
+                본문 (Enter 줄바꿈 · Ctrl+S 저장)
+              </Text>
+              <MultilineInput
+                value={draftBody}
+                onChange={setDraftBody}
+                focused={active && !confirmEndOpen && formField === 'body'}
+                maxLength={10000}
+                visibleLines={formBodyHeight}
+                width={formInnerWidth}
+                tokens={tokens}
+                onFocus={() => setFormField('body')}
+              />
             </Box>
             <Box marginTop={1} flexDirection="row" gap={1} overflow="hidden">
               <ActionButton

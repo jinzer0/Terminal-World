@@ -5,6 +5,7 @@ import { KeyHintBar, NoticeBanner, type KeyHint } from './primitives.js';
 import {
   displayWidth,
   GLYPHS,
+  LAYOUT,
   resolveBreakpoint,
   truncateByWidth,
   type SemanticTokens,
@@ -62,18 +63,27 @@ export function computeStageDimensions(
     railVisible: boolean;
     inspectorVisible: boolean;
     hasNotice: boolean;
+    narrowDrawerOpen?: boolean;
   },
-): { stageWidth: number; stageHeight: number; showRail: boolean; showInspector: boolean } {
+): {
+  stageWidth: number;
+  stageHeight: number;
+  bodyWidth: number;
+  showRail: boolean;
+  showInspector: boolean;
+} {
   const bp = resolveBreakpoint(columns);
-  const showRail = options.railVisible && bp !== 'narrow';
-  const showInspector = options.inspectorVisible && bp === 'wide';
+  const bodyWidth = Math.min(columns, LAYOUT.maxContentWidth);
+  const showRail = (options.railVisible && bp !== 'narrow') || Boolean(bp === 'narrow' && options.narrowDrawerOpen);
+  const showInspector = options.inspectorVisible && (bp === 'wide' || bp === 'ultrawide');
   const railCols = showRail ? RAIL_WIDTH : 0;
   const inspectorCols = showInspector ? INSPECTOR_WIDTH : 0;
   const chromeRows = 2 + (options.hasNotice ? 1 : 0); // top HUD (1) + footer (1) + optional notice (1)
 
   return {
-    stageWidth: Math.max(30, columns - railCols - inspectorCols),
+    stageWidth: Math.max(30, bodyWidth - railCols - inspectorCols),
     stageHeight: Math.max(12, rows - chromeRows),
+    bodyWidth,
     showRail,
     showInspector,
   };
@@ -103,23 +113,11 @@ export function WorkbenchShell({
   overlay,
   children,
 }: WorkbenchShellProps) {
-  if (overlay) {
-    return (
-      <Box
-        flexDirection="column"
-        width={width}
-        height={height}
-        backgroundColor={tokens.surface.canvas}
-      >
-        {overlay}
-      </Box>
-    );
-  }
-
   const bp = resolveBreakpoint(width);
+  const bodyWidth = Math.min(width, LAYOUT.maxContentWidth);
   const showRail = railVisible && bp !== 'narrow';
   const showNarrowDrawer = railVisible && bp === 'narrow' && railFocused;
-  const showInspector = Boolean(inspector) && inspectorVisible && bp === 'wide';
+  const showInspector = Boolean(inspector) && inspectorVisible && (bp === 'wide' || bp === 'ultrawide');
   const bodyHeight = Math.max(10, height - 2 - (notice?.message ? 1 : 0));
 
   const presenceParts: string[] = [];
@@ -232,77 +230,105 @@ export function WorkbenchShell({
       height={height}
       backgroundColor={tokens.surface.canvas}
     >
-      {/* Top Persistent HUD Bar */}
-      <Box
-        justifyContent="space-between"
-        paddingX={2}
-        backgroundColor={tokens.surface.rail}
-        overflow="hidden"
-      >
-        <Text bold color={tokens.accent.primary} wrap="truncate-end">
-          {truncateByWidth(leftHud, leftBudget)}
-        </Text>
-        <Box flexDirection="row" flexShrink={0}>
-          {hud.focusTimerNode ? (
-            <Box flexDirection="row" flexShrink={0}>
-              {hud.focusTimerNode}
-              <Text color={tokens.ink.ink4}>  {GLYPHS.dot}  </Text>
-            </Box>
-          ) : null}
-          <Text color={tokens.ink.ink2} wrap="truncate-end">
-            {truncateByWidth(rightHud, rightBudget)}
-          </Text>
-        </Box>
-      </Box>
-
-      {/* Main Workbench Body (Surface Elevation, no outer boxes) */}
-      <Box flexDirection="row" width={width} height={bodyHeight} overflow="hidden">
-        {showRail || showNarrowDrawer ? renderRailContent() : null}
-
+      {overlay ? (
         <Box
           flexDirection="column"
-          flexGrow={1}
+          width={width}
+          height={height}
+          backgroundColor={tokens.surface.canvas}
+        >
+          {overlay}
+        </Box>
+      ) : null}
+
+      <Box
+        display={overlay ? 'none' : 'flex'}
+        flexDirection="column"
+        width={width}
+        height={height}
+        backgroundColor={tokens.surface.canvas}
+      >
+        {/* Top Persistent HUD Bar */}
+        <Box
+          justifyContent="space-between"
+          paddingX={2}
+          backgroundColor={tokens.surface.rail}
+          overflow="hidden"
+        >
+          <Text bold color={tokens.accent.primary} wrap="truncate-end">
+            {truncateByWidth(leftHud, leftBudget)}
+          </Text>
+          <Box flexDirection="row" flexShrink={0}>
+            {hud.focusTimerNode ? (
+              <Box flexDirection="row" flexShrink={0}>
+                {hud.focusTimerNode}
+                <Text color={tokens.ink.ink4}>  {GLYPHS.dot}  </Text>
+              </Box>
+            ) : null}
+            <Text color={tokens.ink.ink2} wrap="truncate-end">
+              {truncateByWidth(rightHud, rightBudget)}
+            </Text>
+          </Box>
+        </Box>
+
+        {/* Main Workbench Body (centered on ultrawide > 160 cols for comfortable reading measure) */}
+        <Box
+          flexDirection="row"
+          width={width}
           height={bodyHeight}
+          justifyContent="center"
           backgroundColor={tokens.surface.canvas}
           overflow="hidden"
         >
-          {children}
+          <Box flexDirection="row" width={bodyWidth} height={bodyHeight} overflow="hidden">
+            {showRail || showNarrowDrawer ? renderRailContent() : null}
+
+            <Box
+              flexDirection="column"
+              flexGrow={1}
+              height={bodyHeight}
+              backgroundColor={tokens.surface.canvas}
+              overflow="hidden"
+            >
+              {children}
+            </Box>
+
+            {showInspector ? (
+              <Box
+                flexDirection="column"
+                width={INSPECTOR_WIDTH}
+                height={bodyHeight}
+                backgroundColor={tokens.surface.rail}
+                paddingX={1}
+                paddingY={1}
+                flexShrink={0}
+                overflow="hidden"
+              >
+                <Box justifyContent="space-between" marginBottom={1}>
+                  <Text bold color={tokens.ink.ink3}>
+                    {inspectorTitle}
+                  </Text>
+                  <Text color={tokens.ink.ink4}>i</Text>
+                </Box>
+                {inspector}
+              </Box>
+            ) : null}
+          </Box>
         </Box>
 
-        {showInspector ? (
-          <Box
-            flexDirection="column"
-            width={INSPECTOR_WIDTH}
-            height={bodyHeight}
-            backgroundColor={tokens.surface.rail}
-            paddingX={1}
-            paddingY={1}
-            flexShrink={0}
-            overflow="hidden"
-          >
-            <Box justifyContent="space-between" marginBottom={1}>
-              <Text bold color={tokens.ink.ink3}>
-                {inspectorTitle}
-              </Text>
-              <Text color={tokens.ink.ink4}>i</Text>
-            </Box>
-            {inspector}
-          </Box>
+        {/* Durable Inline Notice Banner */}
+        {notice?.message ? (
+          <NoticeBanner tokens={tokens} tone={notice.tone} message={notice.message} />
         ) : null}
+
+        {/* Bottom Context-Sensitive KeyHint Footer */}
+        <KeyHintBar
+          tokens={tokens}
+          hints={keyHints}
+          rightText={footerRight}
+          maxWidth={width}
+        />
       </Box>
-
-      {/* Durable Inline Notice Banner */}
-      {notice?.message ? (
-        <NoticeBanner tokens={tokens} tone={notice.tone} message={notice.message} />
-      ) : null}
-
-      {/* Bottom Context-Sensitive KeyHint Footer */}
-      <KeyHintBar
-        tokens={tokens}
-        hints={keyHints}
-        rightText={footerRight}
-        maxWidth={width}
-      />
     </Box>
   );
 }

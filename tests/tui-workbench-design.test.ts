@@ -8,9 +8,11 @@ import stringWidth from 'string-width';
 import { AuthService } from '../src/core/auth-service.js';
 import { ChatService } from '../src/core/chat-service.js';
 import { FakeClock } from '../src/core/clock.js';
+import { FocusService } from '../src/core/focus-service.js';
 import { GuestbookService } from '../src/core/guestbook-service.js';
 import { ModerationService } from '../src/core/moderation-service.js';
 import { NoticeService } from '../src/core/notice-service.js';
+import { PresenceService } from '../src/core/presence-service.js';
 import { ProfileService } from '../src/core/profile-service.js';
 import { WorldDatabase } from '../src/store/sqlite/database.js';
 import {
@@ -134,9 +136,19 @@ test('design tokens respect NO_COLOR, sanitize escapes, and truncate graphemes b
   assert.ok(clipped.endsWith('…'));
 
   // Responsive breakpoints & stage dimension calculation
+  assert.equal(resolveBreakpoint(180), 'ultrawide');
   assert.equal(resolveBreakpoint(140), 'wide');
   assert.equal(resolveBreakpoint(110), 'standard');
-  assert.equal(resolveBreakpoint(80), 'narrow');
+  assert.equal(resolveBreakpoint(90), 'narrow');
+
+  const ultraStage = computeStageDimensions(200, 40, {
+    railVisible: true,
+    inspectorVisible: true,
+    hasNotice: false,
+  });
+  assert.equal(ultraStage.bodyWidth, 160);
+  assert.equal(ultraStage.showRail, true);
+  assert.equal(ultraStage.showInspector, true);
 
   const wideStage = computeStageDimensions(140, 32, {
     railVisible: true,
@@ -146,14 +158,23 @@ test('design tokens respect NO_COLOR, sanitize escapes, and truncate graphemes b
   assert.equal(wideStage.showRail, true);
   assert.equal(wideStage.showInspector, true);
 
-  const narrowStage = computeStageDimensions(80, 24, {
+  const narrowStage = computeStageDimensions(90, 28, {
     railVisible: true,
     inspectorVisible: true,
     hasNotice: false,
   });
   assert.equal(narrowStage.showRail, false);
   assert.equal(narrowStage.showInspector, false);
-  assert.equal(narrowStage.stageWidth, 80);
+  assert.equal(narrowStage.stageWidth, 90);
+
+  const narrowDrawerStage = computeStageDimensions(90, 28, {
+    railVisible: true,
+    inspectorVisible: true,
+    hasNotice: false,
+    narrowDrawerOpen: true,
+  });
+  assert.equal(narrowDrawerStage.showRail, true);
+  assert.equal(narrowDrawerStage.stageWidth, 68);
 });
 
 test('Persistent Workbench renders SPACES rail, INSPECTOR, Ctrl+K palette, and 1-6 direct jump', async () => {
@@ -348,7 +369,7 @@ test('Command Palette persists theme to SQLite DB and RoofTop report flow create
   }
 });
 
-test('WorldApp renders cleanly without overflow at 80x24, 120x40, and 160x50 and guards logout with ConfirmDialog', async () => {
+test('WorldApp renders cleanly without overflow at 90x28, 120x40, 160x50, and 200x50 and guards logout with ConfirmDialog', async () => {
   const clock = new FakeClock('2026-12-08T10:00:00.000Z');
   const worldDb = new WorldDatabase({ dbPath: ':memory:' });
   const auth = new AuthService(worldDb, clock);
@@ -368,9 +389,10 @@ test('WorldApp renders cleanly without overflow at 80x24, 120x40, and 160x50 and
 
   try {
     for (const [cols, rows] of [
-      [80, 24],
+      [90, 28],
       [120, 40],
       [160, 50],
+      [200, 50],
     ] as const) {
       const term = createFakeTerminal(cols, rows);
       const input = createTerminalInput(term.stdin, {
@@ -414,7 +436,7 @@ test('WorldApp renders cleanly without overflow at 80x24, 120x40, and 160x50 and
           );
         }
 
-        if (cols === 80) {
+        if (cols === 90) {
           // Pressing 'L' opens Logout ConfirmDialog instead of logging out immediately
           term.clear();
           term.stdin.write('L');
@@ -439,6 +461,94 @@ test('WorldApp renders cleanly without overflow at 80x24, 120x40, and 160x50 and
       }
     }
   } finally {
+    worldDb.close();
+  }
+});
+
+test('PersonalSpaceScreen Ctrl+S creates strictly one guestbook entry and FocusService.getActiveFocusCount tracks active sessions', async () => {
+  const clock = new FakeClock('2026-12-09T06:00:00.000Z');
+  const worldDb = new WorldDatabase({ dbPath: ':memory:' });
+  const term = createFakeTerminal(120, 32);
+  const input = createTerminalInput(term.stdin, {
+    mouse: false,
+    onEnd: () => {},
+    onError: () => {},
+  });
+
+  const auth = new AuthService(worldDb, clock);
+  const profiles = new ProfileService(worldDb, clock);
+  const guestbook = new GuestbookService(worldDb, clock);
+  const presence = new PresenceService(worldDb, clock);
+  const focus = new FocusService(worldDb, clock);
+
+  const { member, personalSpace } = auth.signup({
+    loginId: 'gb_once_user',
+    nickname: '원타임',
+    password: 'Password!23',
+  });
+
+  // Verify FocusService.getActiveFocusCount reflects only currently running sessions
+  assert.equal(focus.getActiveFocusCount(), 0);
+  const sess = presence.openSession({ memberId: member.id, isGuest: false, channel: 'ssh' });
+  focus.startFocus(member.id, sess.id);
+  assert.equal(focus.getActiveFocusCount(), 1);
+  clock.advanceMs(60_000);
+  focus.stopFocus(member.id);
+  assert.equal(focus.getActiveFocusCount(), 0);
+  assert.equal(focus.getDailyRanking().length, 1);
+
+  const instance = render(
+    createElement(WorldApp, {
+      authService: auth,
+      profileService: profiles,
+      guestbookService: guestbook,
+      presenceService: presence,
+      focusService: focus,
+      initialViewer: {
+        isGuest: false,
+        memberId: member.id,
+        nickname: member.nickname,
+        role: member.role,
+      },
+    }),
+    {
+      stdin: input.stdin as unknown as NodeJS.ReadStream,
+      stdout: term.stdout as unknown as NodeJS.WriteStream,
+      stderr: term.stderr as unknown as NodeJS.WriteStream,
+      interactive: true,
+      exitOnCtrlC: false,
+      patchConsole: false,
+    },
+  );
+
+  try {
+    await instance.waitUntilRenderFlush();
+    await delay(40);
+
+    // Jump to own personal space with 'p'
+    term.stdin.write('p');
+    await delay(50);
+    await instance.waitUntilRenderFlush();
+
+    // Open guestbook composer with 'w', type body, press Ctrl+S (\x13)
+    term.stdin.write('w');
+    await delay(40);
+    term.stdin.write('방명록 한 번만 등록 테스트');
+    await delay(40);
+    term.stdin.write('\x13');
+    await delay(80);
+    await instance.waitUntilRenderFlush();
+
+    const entries = guestbook.listEntries(personalSpace.id);
+    assert.equal(entries.length, 1, `expected strictly 1 guestbook entry, got ${entries.length}`);
+    assert.equal(entries[0]!.body, '방명록 한 번만 등록 테스트');
+  } finally {
+    instance.unmount();
+    await instance.waitUntilExit();
+    input.dispose();
+    term.stdin.destroy();
+    term.stdout.destroy();
+    term.stderr.destroy();
     worldDb.close();
   }
 });

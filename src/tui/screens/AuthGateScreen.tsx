@@ -54,6 +54,7 @@ export interface AuthGateScreenProps {
   tokens?: SemanticTokens;
   onlineCount?: number;
   focusCount?: number;
+  active?: boolean;
   onCycleTheme?: () => void;
   onAuthenticated: (member: MemberRecord) => void;
   onGuestEnter: () => void;
@@ -217,6 +218,7 @@ export function AuthGateScreen({
   tokens: providedTokens,
   onlineCount = 0,
   focusCount = 0,
+  active = true,
   onCycleTheme,
   onAuthenticated,
   onGuestEnter,
@@ -409,7 +411,7 @@ export function AuthGateScreen({
         handleSubmit();
       }
     },
-    { isActive: true },
+    { isActive: active },
   );
 
   if (signupReceipt) {
@@ -641,7 +643,7 @@ export function AuthGateScreen({
             label="아이디 (영문·숫자·_- 4~20자, 대소문자 무관)"
             value={loginId}
             onChange={setLoginId}
-            focused={activeField === 'loginId'}
+            focused={active && activeField === 'loginId'}
             placeholder="login_id"
             width={formFieldWidth}
             compact={useFlatCompact}
@@ -656,7 +658,7 @@ export function AuthGateScreen({
             <SecretInput
               value={password}
               onChange={setPassword}
-              focused={activeField === 'password'}
+              focused={active && activeField === 'password'}
               width={formFieldWidth}
               compact={useFlatCompact}
               tokens={t}
@@ -688,7 +690,7 @@ export function AuthGateScreen({
             label="아이디 (영문·숫자·_- 4~20자)"
             value={loginId}
             onChange={setLoginId}
-            focused={activeField === 'loginId'}
+            focused={active && activeField === 'loginId'}
             placeholder="login_id"
             width={formFieldWidth}
             compact={useFlatCompact}
@@ -700,7 +702,7 @@ export function AuthGateScreen({
             label="닉네임 (한글·영문·숫자·_- 2~12자)"
             value={nickname}
             onChange={setNickname}
-            focused={activeField === 'nickname'}
+            focused={active && activeField === 'nickname'}
             placeholder="닉네임"
             width={formFieldWidth}
             compact={useFlatCompact}
@@ -715,7 +717,7 @@ export function AuthGateScreen({
             <SecretInput
               value={password}
               onChange={setPassword}
-              focused={activeField === 'password'}
+              focused={active && activeField === 'password'}
               width={formFieldWidth}
               compact={useFlatCompact}
               tokens={t}
@@ -730,7 +732,7 @@ export function AuthGateScreen({
             <SecretInput
               value={passwordConfirm}
               onChange={setPasswordConfirm}
-              focused={activeField === 'passwordConfirm'}
+              focused={active && activeField === 'passwordConfirm'}
               width={formFieldWidth}
               compact={useFlatCompact}
               tokens={t}
@@ -738,6 +740,29 @@ export function AuthGateScreen({
               onSubmit={handleSubmit}
             />
           </Box>
+          {(() => {
+            const lenOk = password.length >= 10 && password.length <= 24;
+            const classes =
+              (/[A-Z]/.test(password) ? 1 : 0) +
+              (/[a-z]/.test(password) ? 1 : 0) +
+              (/[0-9]/.test(password) ? 1 : 0) +
+              (/[^A-Za-z0-9]/.test(password) ? 1 : 0);
+            const mixOk = classes >= 3;
+            const matchOk = password.length > 0 && password === passwordConfirm;
+            return (
+              <Box flexDirection="row" gap={2} overflow="hidden">
+                <Text color={lenOk ? t.status.success : t.ink.ink4}>
+                  {lenOk ? GLYPHS.check : GLYPHS.offline} 10~24자
+                </Text>
+                <Text color={mixOk ? t.status.success : t.ink.ink4}>
+                  {mixOk ? GLYPHS.check : GLYPHS.offline} 3종 조합
+                </Text>
+                <Text color={matchOk ? t.status.success : t.ink.ink4}>
+                  {matchOk ? GLYPHS.check : GLYPHS.offline} 확인 일치
+                </Text>
+              </Box>
+            );
+          })()}
           <Box marginTop={1}>
             <PillButton
               tokens={t}
@@ -757,7 +782,7 @@ export function AuthGateScreen({
             label="아이디"
             value={loginId}
             onChange={setLoginId}
-            focused={activeField === 'loginId'}
+            focused={active && activeField === 'loginId'}
             placeholder="login_id"
             width={formFieldWidth}
             compact={useFlatCompact}
@@ -772,7 +797,7 @@ export function AuthGateScreen({
             <SecretInput
               value={recoveryCode}
               onChange={setRecoveryCode}
-              focused={activeField === 'recoveryCode'}
+              focused={active && activeField === 'recoveryCode'}
               width={formFieldWidth}
               compact={useFlatCompact}
               tokens={t}
@@ -787,7 +812,7 @@ export function AuthGateScreen({
             <SecretInput
               value={password}
               onChange={setPassword}
-              focused={activeField === 'password'}
+              focused={active && activeField === 'password'}
               width={formFieldWidth}
               compact={useFlatCompact}
               tokens={t}
