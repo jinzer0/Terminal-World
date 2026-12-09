@@ -1130,7 +1130,7 @@ export function CafeScreen({
               onChange={setDraftTitle}
               focused={active && !confirmAction && formField === 'title'}
               placeholder="게시글 제목을 입력하세요"
-              maxLength={120}
+              maxLength={100}
               showCounter
               width={formInnerWidth}
               tokens={tokens}
@@ -1148,7 +1148,7 @@ export function CafeScreen({
                 value={draftBody}
                 onChange={setDraftBody}
                 focused={active && !confirmAction && formField === 'body'}
-                maxLength={5000}
+                maxLength={10000}
                 visibleLines={formBodyHeight}
                 width={formInnerWidth}
                 tokens={tokens}

@@ -230,7 +230,7 @@ export function RoofTopScreen({
       const p = event.payload;
       setMessages(prev => {
         if (prev.some(m => m.id === p.id)) return prev;
-        const next: ChatMessageRecord[] = [
+        const combined: ChatMessageRecord[] = [
           ...prev,
           {
             id: p.id,
@@ -242,11 +242,16 @@ export function RoofTopScreen({
             expiresAt: p.expiresAt,
             deletedAt: null,
           },
-        ].slice(-100);
+        ];
+        const dropped = Math.max(0, combined.length - 100);
+        const next = dropped > 0 ? combined.slice(dropped) : combined;
         if (autoFollowRef.current) {
           setSelectedIndex(Math.max(0, next.length - 1));
           setUnreadCount(0);
         } else {
+          if (dropped > 0) {
+            setSelectedIndex(idx => Math.max(0, idx - dropped));
+          }
           setUnreadCount(c => c + 1);
         }
         return next;

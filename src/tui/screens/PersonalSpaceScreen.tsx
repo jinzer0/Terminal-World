@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Box, Text, useInput, usePaste, useStdout } from 'ink';
 import { toServiceError } from '../../core/errors.js';
 import {
@@ -262,6 +262,7 @@ export function PersonalSpaceScreen({
   const [subView, setSubView] = useState<SubView>('browse');
   const [gbDraft, setGbDraft] = useState('');
   const [editingEntryId, setEditingEntryId] = useState<string | null>(null);
+  const submittingGbRef = useRef(false);
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
 
@@ -376,10 +377,12 @@ export function PersonalSpaceScreen({
   };
 
   const handleSubmitGuestbook = () => {
+    if (submittingGbRef.current) return;
     if (!viewer.memberId) {
       setError('로그인한 회원만 방명록을 작성·수정할 수 있어요.');
       return;
     }
+    submittingGbRef.current = true;
     try {
       if (subView === 'write-gb' && detail) {
         guestbookService.createEntry(viewer.memberId, detail.personalSpace.id, gbDraft);
@@ -393,6 +396,7 @@ export function PersonalSpaceScreen({
       setSubView('browse');
       reload();
     } catch (err) {
+      submittingGbRef.current = false;
       setError(toServiceError(err).message);
     }
   };
@@ -416,6 +420,7 @@ export function PersonalSpaceScreen({
       setError('게스트는 방명록을 작성할 수 없습니다. 로그인 후 이용해 주세요.');
       return;
     }
+    submittingGbRef.current = false;
     setGbDraft('');
     setEditingEntryId(null);
     setError('');
@@ -516,6 +521,7 @@ export function PersonalSpaceScreen({
         return;
       }
       if (input === 'u' && canEditSelected && selectedEntry) {
+        submittingGbRef.current = false;
         setGbDraft(selectedEntry.body);
         setEditingEntryId(selectedEntry.id);
         setError('');

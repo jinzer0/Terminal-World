@@ -506,7 +506,7 @@ export function RecruitmentScreen({
       }
 
       const activeList = view === 'bookmarks' ? bookmarks : filteredItems;
-      if (searching) return;
+      if (view === 'search' && searching) return;
       if (key.escape) {
         if (view === 'search' && searchQuery) {
           setSearchQuery('');
@@ -789,6 +789,7 @@ export function RecruitmentScreen({
                     setErrorMessage('로그인한 회원만 관심 모집글 목록을 볼 수 있어요.');
                     return;
                   }
+                  setSearching(false);
                   setView('bookmarks');
                 }}
               />
@@ -810,6 +811,7 @@ export function RecruitmentScreen({
                     setErrorMessage('로그인한 회원만 모집글을 작성할 수 있어요.');
                     return;
                   }
+                  setSearching(false);
                   resetCreateForm();
                   setView('create');
                 }}
@@ -1201,7 +1203,7 @@ export function RecruitmentScreen({
                       onChange={setTitle}
                       focused={active && !confirmCloseOpen && activeField === 'title'}
                       placeholder="모집글 제목을 입력하세요"
-                      maxLength={120}
+                      maxLength={100}
                       showCounter
                       width={wizardWidth}
                       tokens={tokens}
@@ -1248,7 +1250,7 @@ export function RecruitmentScreen({
                       value={body}
                       onChange={setBody}
                       focused={active && !confirmCloseOpen && activeField === 'body'}
-                      maxLength={3000}
+                      maxLength={10000}
                       visibleLines={Math.max(3, height - 16 - (hasBanner ? 1 : 0))}
                       width={wizardWidth}
                       tokens={tokens}

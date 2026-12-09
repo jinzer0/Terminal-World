@@ -629,7 +629,7 @@ export function LobbyScreen({
               onChange={setDraftTitle}
               focused={active && !confirmEndOpen && formField === 'title'}
               placeholder="공지 제목을 입력하세요"
-              maxLength={120}
+              maxLength={100}
               showCounter
               width={formInnerWidth}
               tokens={tokens}
@@ -647,7 +647,7 @@ export function LobbyScreen({
                 value={draftBody}
                 onChange={setDraftBody}
                 focused={active && !confirmEndOpen && formField === 'body'}
-                maxLength={5000}
+                maxLength={10000}
                 visibleLines={formBodyHeight}
                 width={formInnerWidth}
                 tokens={tokens}
