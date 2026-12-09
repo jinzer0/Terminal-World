@@ -1,0 +1,258 @@
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+function str(value: unknown, fallback = ''): string {
+  if (value === null || value === undefined) return fallback;
+  return String(value);
+}
+
+function truncate(text: string, maxLen: number): string {
+  const single = text.replace(/\s+/g, ' ').trim();
+  if (single.length <= maxLen) return single;
+  return `${single.slice(0, maxLen - 1)}…`;
+}
+
+export function formatHumanOutput(resource: string, action: string, data: unknown): string {
+  if (data === null || data === undefined) {
+    return `[${resource} ${action}] 완료\n`;
+  }
+
+  if (!isRecord(data)) {
+    return `${JSON.stringify(data, null, 2)}\n`;
+  }
+
+  // --- AUTH ---
+  if (resource === 'auth') {
+    if (action === 'signup' && isRecord(data.member)) {
+      const m = data.member;
+      const lines = [
+        `회원가입 완료: @${str(m.nickname)} (${str(m.loginId)}, id=${str(m.id)})`,
+      ];
+      if (typeof data.recoveryCode === 'string') {
+        lines.push(`복구 코드(1회 표시, 안전하게 보관하세요): ${data.recoveryCode}`);
+      }
+      return `${lines.join('\n')}\n`;
+    }
+    if (action === 'login' && isRecord(data.member)) {
+      const m = data.member;
+      const scopes = Array.isArray(data.effectiveScopes) ? data.effectiveScopes.join(', ') : '';
+      return [
+        `로그인 완료: @${str(m.nickname)} (${str(m.loginId)}, role=${str(m.role)})`,
+        `권한 범위: ${scopes || '(없음)'}`,
+        `자격 저장: ${str(data.credentialsPath)}`,
+      ].join('\n') + '\n';
+    }
+    if (action === 'logout') {
+      return `로그아웃 완료 (로컬 자격 삭제: ${data.removed ? '예' : '아니오'})\n`;
+    }
+    if (action === 'approve') {
+      return `연동 승인 완료 (grantId=${str(data.grantId ?? (isRecord(data.grant) ? data.grant.id : ''))})\n`;
+    }
+    if (action === 'grants list' && Array.isArray(data.items)) {
+      if (data.items.length === 0) return '연동 승인 내역이 없습니다.\n';
+      const lines = data.items.map(item => {
+        if (!isRecord(item)) return String(item);
+        const scopes = Array.isArray(item.scopes) ? item.scopes.join(',') : '';
+        const status = item.revokedAt ? `회수됨(${str(item.revokedAt)})` : `만료=${str(item.expiresAt)}`;
+        const current = data.currentGrantId && item.id === data.currentGrantId ? ' *현재*' : '';
+        return `- ${str(item.id)} [${str(item.channel)}] ${str(item.clientLabel)} (${scopes}) · ${status}${current}`;
+      });
+      return `${lines.join('\n')}\n`;
+    }
+  }
+
+  // --- WORLD ---
+  if (resource === 'world') {
+    if (action === 'spaces' && Array.isArray(data.publicSpaces)) {
+      const lines = ['[공용 공간]'];
+      for (const space of data.publicSpaces) {
+        if (isRecord(space)) {
+          lines.push(`- ${str(space.id)}: ${str(space.name)} — ${truncate(str(space.summary ?? space.description), 80)}`);
+        }
+      }
+      const personal = Array.isArray(data.personalSpaces) ? data.personalSpaces : [];
+      lines.push(`[공개 개인 공간: ${personal.length}개]`);
+      for (const ps of personal.slice(0, 20)) {
+        if (isRecord(ps)) {
+          lines.push(`- @${str(ps.nickname)} [${str(ps.colorTheme)}] ${truncate(str(ps.currentStatus || ps.introduction), 60)}`);
+        }
+      }
+      return `${lines.join('\n')}\n`;
+    }
+    if (action === 'lobby') {
+      const notices = Array.isArray(data.notices) ? data.notices : [];
+      const presence = isRecord(data.presence) ? data.presence : null;
+      const online = presence && Array.isArray(presence.members) ? presence.members.length : 0;
+      const guests = presence ? str(presence.guestCount, '0') : '0';
+      const lines = [
+        `Lobby 현황: 온라인 회원 ${online}명 · 게스트 ${guests}명 · 게시 중 공지 ${notices.length}건`,
+      ];
+      for (const n of notices.slice(0, 10)) {
+        if (isRecord(n)) {
+          lines.push(`- [${str(n.id)}] ${str(n.title)}`);
+        }
+      }
+      return `${lines.join('\n')}\n`;
+    }
+  }
+
+  // --- BOARD ---
+  if (resource === 'board') {
+    if (action === 'list' && Array.isArray(data.items)) {
+      const lines = data.items.map(item => {
+        if (!isRecord(item)) return String(item);
+        return `- ${str(item.id).padEnd(12)} ${str(item.name)} — ${str(item.description)}`;
+      });
+      return `${lines.join('\n')}\n`;
+    }
+    if (action === 'posts' && Array.isArray(data.items)) {
+      if (data.items.length === 0) return '게시글이 없습니다.\n';
+      const lines = data.items.map(item => {
+        if (!isRecord(item)) return String(item);
+        return `- [${str(item.id)}] ${str(item.title)} · @${str(item.authorNickname)} · 댓글 ${str(item.commentCount, '0')} · ${str(item.createdAt)}`;
+      });
+      return `${lines.join('\n')}\n`;
+    }
+    if (action === 'post get') {
+      const lines = [
+        `[${str(data.boardId)}] ${str(data.title)}`,
+        `작성자: @${str(data.authorNickname)} · ID: ${str(data.id)} · 작성: ${str(data.createdAt)}`,
+        '---',
+        str(data.body),
+      ];
+      const comments = Array.isArray(data.comments) ? data.comments : [];
+      lines.push('---', `댓글 (${comments.length})`);
+      for (const c of comments) {
+        if (isRecord(c)) {
+          lines.push(`  [${str(c.id)}] @${str(c.authorNickname)} (${str(c.createdAt)}): ${str(c.body)}`);
+        }
+      }
+      return `${lines.join('\n')}\n`;
+    }
+    if (action === 'post create' || action === 'post update') {
+      const verb = action === 'post create' ? '작성' : '수정';
+      return `게시글 ${verb} 완료: [${str(data.id)}] (${str(data.boardId)}) ${str(data.title)}\n`;
+    }
+    if (action === 'post delete') {
+      return `게시글 삭제 완료: ${str(data.deletedPostId ?? data.id)}\n`;
+    }
+    if (action === 'comment create' || action === 'comment update') {
+      const verb = action === 'comment create' ? '작성' : '수정';
+      return `댓글 ${verb} 완료: [${str(data.id)}] (post=${str(data.postId)}) ${truncate(str(data.body), 80)}\n`;
+    }
+    if (action === 'comment delete') {
+      return `댓글 삭제 완료: ${str(data.deletedCommentId ?? data.id)}\n`;
+    }
+  }
+
+  // --- GUESTBOOK ---
+  if (resource === 'guestbook') {
+    if ((action === 'list' || action === 'archived') && Array.isArray(data.items)) {
+      if (data.items.length === 0) return '방명록 항목이 없습니다.\n';
+      const lines = data.items.map(item => {
+        if (!isRecord(item)) return String(item);
+        return `- [${str(item.id)}] @${str(item.authorNickname ?? item.nickname)} (${str(item.createdAt ?? '')}): ${truncate(str(item.body ?? item.entryCount), 80)}`;
+      });
+      return `${lines.join('\n')}\n`;
+    }
+    if (action === 'create' || action === 'update') {
+      return `방명록 저장 완료: [${str(data.id)}] ${truncate(str(data.body), 80)}\n`;
+    }
+  }
+
+  // --- PROFILE ---
+  if (resource === 'profile') {
+    if (action === 'get' || action === 'edit' || action === 'preview') {
+      const profile = isRecord(data.profile) ? data.profile : data;
+      const stack = Array.isArray(profile.technologyStack) ? profile.technologyStack.join(', ') : '';
+      const prefix = action === 'preview' ? '[미리보기 - 미저장] ' : '';
+      return [
+        `${prefix}@${str(profile.nickname)} (테마: ${str(profile.colorTheme)})`,
+        `상태: ${str(profile.currentStatus, '-')}`,
+        `소개: ${str(profile.introduction, '-')}`,
+        `스택: ${stack || '-'}`,
+        `링크: ${str(profile.projectUrl, '-')}`,
+      ].join('\n') + '\n';
+    }
+  }
+
+  // --- NOTICE ---
+  if (resource === 'notice') {
+    if (action === 'list' && Array.isArray(data.items)) {
+      if (data.items.length === 0) return '공지사항이 없습니다.\n';
+      return data.items
+        .map(n => (isRecord(n) ? `- [${str(n.id)}] (${str(n.state)}) ${str(n.title)}` : String(n)))
+        .join('\n') + '\n';
+    }
+    if (action === 'get') {
+      return `[공지 ${str(data.id)}] ${str(data.title)} (${str(data.state)})\n---\n${str(data.body)}\n`;
+    }
+  }
+
+  // --- CHAT ---
+  if (resource === 'chat') {
+    if (action === 'history' && Array.isArray(data.items)) {
+      if (data.items.length === 0) return '채팅 메시지가 없습니다.\n';
+      return data.items
+        .map(m => (isRecord(m) ? `[${str(m.sentAt)}] @${str(m.authorNickname)}: ${str(m.body)}` : String(m)))
+        .join('\n') + '\n';
+    }
+    if (action === 'send') {
+      return `채팅 전송 완료: [${str(data.id)}] ${truncate(str(data.body), 80)}\n`;
+    }
+  }
+
+  // --- FOCUS ---
+  if (resource === 'focus') {
+    if (action === 'ranking' && Array.isArray(data.items)) {
+      if (data.items.length === 0) return `집중 랭킹 기록이 없습니다 (${str(data.date)}).\n`;
+      const lines = [`[집중 랭킹 · ${str(data.date)}]`];
+      for (const item of data.items) {
+        if (isRecord(item)) {
+          lines.push(`#${str(item.rank)} @${str(item.nickname)} — ${str(item.totalSeconds)}초`);
+        }
+      }
+      return `${lines.join('\n')}\n`;
+    }
+  }
+
+  // --- OSS ---
+  if (resource === 'oss') {
+    if (action === 'popular' && Array.isArray(data.items)) {
+      if (data.items.length === 0) return '조회된 인기 저장소가 없습니다.\n';
+      return data.items
+        .map(r => (isRecord(r) ? `- ${str(r.fullName)} ★${str(r.starsCount)} [${str(r.language, '-')}] ${truncate(str(r.description), 70)}` : String(r)))
+        .join('\n') + '\n';
+    }
+    if (action === 'issues' && Array.isArray(data.items)) {
+      if (data.items.length === 0) return '조회된 오픈소스 이슈가 없습니다.\n';
+      return data.items
+        .map(i => (isRecord(i) ? `- [${str(i.id)}] ${str(i.title)} (${str(i.language, '-')})` : String(i)))
+        .join('\n') + '\n';
+    }
+    if (action === 'readme' && isRecord(data.readme)) {
+      const r = data.readme;
+      const stale = data.stale ? ' [캐시]' : '';
+      return `# ${str(r.repoFullName)} README${stale} (checkedAt: ${str(r.checkedAt)})\n---\n${str(r.contentMarkdown)}\n`;
+    }
+    if (action === 'prs' && Array.isArray(data.items)) {
+      if (data.items.length === 0) return '조회된 Pull Request가 없습니다.\n';
+      return data.items
+        .map(pr => (isRecord(pr) ? `- [${str(pr.id)}] (${str(pr.sourceState)}) ${str(pr.title)} · @${str(pr.authorLogin, '-')}` : String(pr)))
+        .join('\n') + '\n';
+    }
+    if (action === 'pr get' && isRecord(data.pullRequest)) {
+      const pr = data.pullRequest;
+      return [
+        `[PR ${str(pr.id)}] ${str(pr.title)} (${str(pr.sourceState)})`,
+        `작성자: @${str(pr.authorLogin, '-')} · URL: ${str(pr.sourceUrl ?? pr.htmlUrl)}`,
+        `브랜치: ${str(pr.headRef, '?')} -> ${str(pr.baseRef, '?')} · 변경: +${str(pr.additions, '0')}/-${str(pr.deletions, '0')} (${str(pr.changedFiles, '0')} files)`,
+        '---',
+        str(pr.bodyMarkdown ?? pr.bodyExcerpt ?? ''),
+      ].join('\n') + '\n';
+    }
+  }
+
+  return `${JSON.stringify(data, null, 2)}\n`;
+}

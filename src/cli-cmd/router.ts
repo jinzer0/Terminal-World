@@ -3,6 +3,8 @@ import type { BridgeResponseMeta } from '../bridge/http-bridge.js';
 import { ServiceError, toServiceError } from '../core/errors.js';
 import type { IntegrationScope } from '../core/integration-auth-service.js';
 import { BridgeClient } from './client.js';
+import { formatHumanOutput } from './format.js';
+import { buildCliHelpText } from './help.js';
 
 export interface CliTextWritable {
   write(chunk: string): unknown;
@@ -14,6 +16,7 @@ export interface CliIoOptions {
   stderr?: CliTextWritable;
   stdin?: NodeJS.ReadableStream & { isTTY?: boolean; setRawMode?: (mode: boolean) => unknown };
   readFd?: (fd: number) => string;
+  readStdinText?: () => Promise<string>;
   promptSecret?: (prompt: string) => Promise<string>;
   credentialsPath?: string;
   fetchImpl?: typeof fetch;
@@ -167,18 +170,39 @@ function requireStringOpt(flags: Map<string, string | boolean>, name: string): s
   return val;
 }
 
-function readTextOptOrFile(
+async function readStreamToString(stream: NodeJS.ReadableStream): Promise<string> {
+  const chunks: Buffer[] = [];
+  for await (const chunk of stream) {
+    chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk), 'utf8'));
+  }
+  return Buffer.concat(chunks).toString('utf8');
+}
+
+interface TextInputContext {
+  stdin: NodeJS.ReadableStream & { isTTY?: boolean };
+  readStdinText?: () => Promise<string>;
+}
+
+async function readTextOptOrFile(
   flags: Map<string, string | boolean>,
   textFlag: string,
   fileFlag: string,
   required: boolean,
-): string | undefined {
+  ctx?: TextInputContext,
+): Promise<string | undefined> {
   const direct = getStringFlag(flags, textFlag);
   const filePath = getStringFlag(flags, fileFlag);
   if (direct !== undefined && filePath !== undefined) {
     throw new ServiceError('INVALID_INPUT', `--${textFlag}와 --${fileFlag}를 동시에 지정할 수 없어요.`);
   }
   if (filePath !== undefined) {
+    if (filePath === '-') {
+      if (!ctx) {
+        throw new ServiceError('INVALID_INPUT', `stdin에서 --${fileFlag} 입력을 읽을 수 없어요.`, fileFlag);
+      }
+      const raw = ctx.readStdinText ? await ctx.readStdinText() : await readStreamToString(ctx.stdin);
+      return raw.replace(/\r?\n$/, '');
+    }
     try {
       return readFileSync(filePath, 'utf8');
     } catch (error) {
@@ -190,8 +214,15 @@ function readTextOptOrFile(
     }
   }
   if (direct !== undefined) return direct;
+  if (required && ctx && (ctx.readStdinText || ctx.stdin.isTTY === false)) {
+    const raw = ctx.readStdinText ? await ctx.readStdinText() : await readStreamToString(ctx.stdin);
+    const normalized = raw.replace(/\r?\n$/, '');
+    if (normalized.length > 0) {
+      return normalized;
+    }
+  }
   if (required) {
-    throw new ServiceError('INVALID_INPUT', `--${textFlag} 또는 --${fileFlag}를 지정해 주세요.`, textFlag);
+    throw new ServiceError('INVALID_INPUT', `--${textFlag} 또는 --${fileFlag}(또는 stdin 파이프)를 지정해 주세요.`, textFlag);
   }
   return undefined;
 }
@@ -312,31 +343,7 @@ function parseScopesFlag(raw: string | undefined): IntegrationScope[] {
 }
 
 function formatHumanSummary(resource: string, action: string, data: unknown): string {
-  if (data === null || data === undefined) {
-    return `[${resource} ${action}] 완료\n`;
-  }
-  return `${JSON.stringify(data, null, 2)}\n`;
-}
-
-function buildCliHelpText(): string {
-  return [
-    'Terminal-World 업무 CLI',
-    '사용법: terminal-world [전역 옵션] <resource> <action> [옵션]',
-    '',
-    '전역 옵션:',
-    '  --server <url>            브릿지 서버 주소 (기본 http://127.0.0.1:4310)',
-    '  --json                    JSON 봉투 출력 (stdout 순수 JSON, stderr 진단 분리)',
-    '  --cursor <token>          페이지 커서',
-    '  --limit <n>               조회 개수',
-    '  --idempotency-key <key>   쓰기 중복 방지 키',
-    '',
-    '리소스:',
-    '  serve | tui | mcp | auth | world | profile | guestbook | board | recruit | notice | chat | focus | report | admin | oss',
-    '',
-    '민감 입력 주의:',
-    '  --password 등 평문 비밀번호 플래그는 금지되며 TTY 프롬프트 또는 --password-fd 를 사용합니다.',
-    '',
-  ].join('\n');
+  return formatHumanOutput(resource, action, data);
 }
 
 export async function runCli(
@@ -372,15 +379,20 @@ export async function runCli(
     }
 
     if (getBoolFlag(flags, 'help')) {
-      stdout.write(buildCliHelpText());
+      stdout.write(buildCliHelpText(resource));
       return 0;
     }
 
     const client = new BridgeClient({
       baseUrl: getStringFlag(flags, 'server'),
-      credentialsPath: ioOpts.credentialsPath,
+      credentialsPath: getStringFlag(flags, 'credentials') ?? ioOpts.credentialsPath,
       fetchImpl: ioOpts.fetchImpl,
     });
+
+    const textCtx: TextInputContext = {
+      stdin,
+      readStdinText: ioOpts.readStdinText,
+    };
 
     const cursor = getStringFlag(flags, 'cursor');
     const limit = getIntFlag(flags, 'limit');
@@ -643,14 +655,14 @@ export async function runCli(
           return 0;
         }
         if (action === 'edit') {
-          const introduction = readTextOptOrFile(flags, 'intro', 'intro-file', false);
+          const introduction = await readTextOptOrFile(flags, 'intro', 'intro-file', false, textCtx);
           const rawStack = getStringFlag(flags, 'stack');
           const technologyStack = rawStack !== undefined
             ? (rawStack.trim() === '' ? [] : rawStack.split(',').map(s => s.trim()))
             : undefined;
           const currentStatus = getStringFlag(flags, 'status');
           const projectUrl = getStringFlag(flags, 'url');
-          const asciiArt = readTextOptOrFile(flags, 'ascii', 'ascii-file', false);
+          const asciiArt = await readTextOptOrFile(flags, 'ascii', 'ascii-file', false, textCtx);
           const colorTheme = getStringFlag(flags, 'theme');
           const preview = getBoolFlag(flags, 'preview');
 
@@ -692,7 +704,7 @@ export async function runCli(
         }
         if (action === 'create') {
           const identifier = requirePositional(positionals, 2, 'nickname');
-          const bodyText = readTextOptOrFile(flags, 'body', 'body-file', true)!;
+          const bodyText = (await readTextOptOrFile(flags, 'body', 'body-file', true, textCtx))!;
           const res = await client.request('POST', `/guestbook/${encodeURIComponent(identifier)}`, {
             auth: true,
             idempotencyKey,
@@ -703,7 +715,7 @@ export async function runCli(
         }
         if (action === 'update') {
           const entryId = requirePositional(positionals, 2, 'entryId');
-          const bodyText = readTextOptOrFile(flags, 'body', 'body-file', true)!;
+          const bodyText = (await readTextOptOrFile(flags, 'body', 'body-file', true, textCtx))!;
           const res = await client.request('PATCH', `/guestbook/entries/${encodeURIComponent(entryId)}`, {
             auth: true,
             idempotencyKey,
@@ -751,7 +763,7 @@ export async function runCli(
           if (sub === 'create') {
             const boardId = requirePositional(positionals, 3, 'boardId');
             const title = requireStringOpt(flags, 'title');
-            const bodyText = readTextOptOrFile(flags, 'body', 'body-file', true)!;
+            const bodyText = (await readTextOptOrFile(flags, 'body', 'body-file', true, textCtx))!;
             const res = await client.request('POST', `/boards/${encodeURIComponent(boardId)}/posts`, {
               auth: true,
               idempotencyKey,
@@ -763,7 +775,7 @@ export async function runCli(
           if (sub === 'update') {
             const postId = requirePositional(positionals, 3, 'postId');
             const title = getStringFlag(flags, 'title');
-            const bodyText = readTextOptOrFile(flags, 'body', 'body-file', false);
+            const bodyText = await readTextOptOrFile(flags, 'body', 'body-file', false, textCtx);
             const res = await client.request('PATCH', `/posts/${encodeURIComponent(postId)}`, {
               auth: true,
               idempotencyKey,
@@ -791,7 +803,7 @@ export async function runCli(
           const sub = positionals[2];
           if (sub === 'create') {
             const postId = requirePositional(positionals, 3, 'postId');
-            const bodyText = readTextOptOrFile(flags, 'body', 'body-file', true)!;
+            const bodyText = (await readTextOptOrFile(flags, 'body', 'body-file', true, textCtx))!;
             const res = await client.request('POST', `/posts/${encodeURIComponent(postId)}/comments`, {
               auth: true,
               idempotencyKey,
@@ -802,7 +814,7 @@ export async function runCli(
           }
           if (sub === 'update') {
             const commentId = requirePositional(positionals, 3, 'commentId');
-            const bodyText = readTextOptOrFile(flags, 'body', 'body-file', true)!;
+            const bodyText = (await readTextOptOrFile(flags, 'body', 'body-file', true, textCtx))!;
             const res = await client.request('PATCH', `/comments/${encodeURIComponent(commentId)}`, {
               auth: true,
               idempotencyKey,
@@ -853,7 +865,7 @@ export async function runCli(
         }
         if (action === 'create') {
           const title = requireStringOpt(flags, 'title');
-          const bodyText = readTextOptOrFile(flags, 'body', 'body-file', true)!;
+          const bodyText = (await readTextOptOrFile(flags, 'body', 'body-file', true, textCtx))!;
           const recruitmentType = requireStringOpt(flags, 'type');
           const progressNote = requireStringOpt(flags, 'progress');
           const rolesRaw = requireStringOpt(flags, 'roles');
@@ -898,7 +910,7 @@ export async function runCli(
           const postId = requirePositional(positionals, 2, 'postId');
           const body: Record<string, unknown> = {};
           const title = getStringFlag(flags, 'title');
-          const bodyText = readTextOptOrFile(flags, 'body', 'body-file', false);
+          const bodyText = await readTextOptOrFile(flags, 'body', 'body-file', false, textCtx);
           if (title !== undefined) body.title = title;
           if (bodyText !== undefined) body.body = bodyText;
           if (getStringFlag(flags, 'type') !== undefined) body.recruitmentType = getStringFlag(flags, 'type');
@@ -977,7 +989,7 @@ export async function runCli(
         }
         if (action === 'create') {
           const title = requireStringOpt(flags, 'title');
-          const bodyText = readTextOptOrFile(flags, 'body', 'body-file', true)!;
+          const bodyText = (await readTextOptOrFile(flags, 'body', 'body-file', true, textCtx))!;
           const res = await client.request('POST', '/notices', {
             auth: true,
             idempotencyKey,
@@ -989,7 +1001,7 @@ export async function runCli(
         if (action === 'update') {
           const noticeId = requirePositional(positionals, 2, 'noticeId');
           const title = getStringFlag(flags, 'title');
-          const bodyText = readTextOptOrFile(flags, 'body', 'body-file', false);
+          const bodyText = await readTextOptOrFile(flags, 'body', 'body-file', false, textCtx);
           const res = await client.request('PATCH', `/notices/${encodeURIComponent(noticeId)}`, {
             auth: true,
             idempotencyKey,
@@ -1023,7 +1035,7 @@ export async function runCli(
           return 0;
         }
         if (action === 'send') {
-          const text = getStringFlag(flags, 'text') ?? readTextOptOrFile(flags, 'body', 'body-file', true)!;
+          const text = getStringFlag(flags, 'text') ?? (await readTextOptOrFile(flags, 'body', 'body-file', true, textCtx))!;
           const res = await client.request('POST', '/chat/messages', {
             auth: true,
             idempotencyKey,
@@ -1302,6 +1314,39 @@ export async function runCli(
               query: { id: issueId },
             });
             emitSuccess(resource, 'issue explain', res.data, res.meta);
+            return 0;
+          }
+        }
+        if (action === 'readme') {
+          const repoFullName = requirePositional(positionals, 2, 'owner/repo');
+          const res = await client.request('GET', '/oss/readme', {
+            query: { repo: repoFullName },
+          });
+          emitSuccess(resource, action, res.data, res.meta);
+          return 0;
+        }
+        if (action === 'prs') {
+          const res = await client.request('GET', '/oss/prs', {
+            query: {
+              repo: getStringFlag(flags, 'repo'),
+              language: getStringFlag(flags, 'lang') ?? getStringFlag(flags, 'language'),
+              topic: getStringFlag(flags, 'topic'),
+              q: getStringFlag(flags, 'q'),
+              state: getStringFlag(flags, 'state'),
+              limit,
+            },
+          });
+          emitSuccess(resource, action, res.data, res.meta);
+          return 0;
+        }
+        if (action === 'pr') {
+          const sub = positionals[2];
+          const prId = requirePositional(positionals, 3, 'owner/repo#number');
+          if (sub === 'get') {
+            const res = await client.request('GET', '/oss/pr', {
+              query: { id: prId },
+            });
+            emitSuccess(resource, 'pr get', res.data, res.meta);
             return 0;
           }
         }
