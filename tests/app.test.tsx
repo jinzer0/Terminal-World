@@ -164,8 +164,8 @@ test('onboarding and profile changes publish only after commit, retry identical 
     await ui.send('\x7f\r');
     assert.equal(operations.length, 1);
     assert.equal(operations[0]!.candidate.profile.nickname, '가재', 'the real application removes whole combining/ZWJ graphemes');
-    assert.match(ui.frame(), /처음 입장/);
-    assert.doesNotMatch(ui.frame(), /내 터미널 \/ 로컬/);
+    assert.match(ui.frame(), /닉네임/);
+    assert.doesNotMatch(ui.frame(), /가재 · 내 터미널/);
     await ui.send('\r\r');
     assert.equal(operations.length, 1, 'pending Enter repeats cannot duplicate writes');
     operations[0]!.outcome.reject(new Error('disk full'));
@@ -177,11 +177,11 @@ test('onboarding and profile changes publish only after commit, retry identical 
     assert.equal(operations[1]!.candidate, operations[0]!.candidate);
     operations[1]!.outcome.resolve(operations[1]!.candidate);
     await ui.flush();
-    assert.match(ui.frame(), /내 터미널 \/ 로컬/);
-    assert.match(ui.frame(), /로컬 저장 완료/);
+    assert.match(ui.frame(), /가재 · 내 터미널/);
+    assert.match(ui.frame(), /저장 완료/);
     await ui.send('\r');
     await ui.send('소개추가\t상태추가');
-    assert.match(ui.frame(), /form:status/);
+    assert.match(ui.frame(), /상태추가/);
     await ui.send('\t\x1b[B\t\x1b[B');
     await ui.send('\x13');
     assert.equal(operations.length, 3);
@@ -209,11 +209,11 @@ test('six routes, example-only chat seeds and target guestbooks survive resize w
   const ui = await application(saved, async candidate => { saved = candidate; return candidate; });
   try {
     await ui.navigate(0);
-    assert.match(ui.frame(), /로비 · 로컬 프로토타입/);
-    assert.match(ui.frame(), /Mina · 예시 사용자 방문/);
+    assert.match(ui.frame(), /TERMINAL WORLD \/ 로비/);
+    assert.match(ui.frame(), /Mina 방문/);
     await ui.navigate(1);
     assert.match(ui.frame(), /RoofTop에 오신 것을 환영해요/);
-    assert.match(ui.frame(), /Mina · 예시/);
+    assert.match(ui.frame(), /Mina/);
     await ui.send('\r');
     await ui.send('나의 채팅');
     await ui.send('\x13');
@@ -231,11 +231,11 @@ test('six routes, example-only chat seeds and target guestbooks survive resize w
     await ui.send('\r');
     assert.equal(saved.chatMessages.length, 1);
     assert.equal(saved.chatMessages[0]!.text, '나의 채팅');
-    assert.match(ui.frame(), /검증사용자 · 로컬/);
+    assert.match(ui.frame(), /검증사용자 ·/);
     const names = ['Mina', 'Jun', 'Sol'];
     for (let index = 0; index < names.length; index++) {
       await ui.navigate(index + 3);
-      assert.match(ui.frame(), new RegExp(names[index]! + ' · 예시 사용자'));
+      assert.match(ui.frame(), new RegExp('TERMINAL WORLD / ' + names[index]!));
       for (const other of names.filter(name => name !== names[index])) assert.doesNotMatch(ui.frame(), new RegExp(other + '에게만'));
       await ui.send('\r');
       await ui.send(names[index]! + '에게만\r');
@@ -244,7 +244,7 @@ test('six routes, example-only chat seeds and target guestbooks survive resize w
     }
     await ui.navigate(2);
     assert.match(ui.frame(), /내 프로필 편집/);
-    assert.doesNotMatch(ui.frame(), /로컬 방명록 작성/);
+    assert.doesNotMatch(ui.frame(), /방명록 작성/);
     assert.equal(saved.chatMessages.length, 1);
     assert.equal(saved.guestbookEntries.length, 3);
   } finally { await ui.close(); }
@@ -254,9 +254,9 @@ test('wheel over blank sidebar space moves its cursor without opening a differen
   const ui = await application(createProfile('휠 검증'), async () => { assert.fail('sidebar wheel must not commit'); });
   try {
     await ui.send('\x1b[<65;5;18M');
-    assert.match(ui.frame(), /› Mina · 예시/);
+    assert.match(ui.frame(), /› Mina/);
     assert.match(ui.frame().split('\n')[0]!, /TERMINAL WORLD \/ 내 터미널/);
-    assert.match(ui.frame(), /포커스: sidebar/);
+    assert.match(ui.frame(), /Enter 열기/);
     await ui.send('\x1b[<64;5;18M');
     assert.match(ui.frame(), /› 내 터미널/);
     assert.match(ui.frame().split('\n')[0]!, /TERMINAL WORLD \/ 내 터미널/);
@@ -281,18 +281,18 @@ test('fragmented pointer reports and pasted Cancel/Ctrl+C never discard a dirty 
       await ui.flush();
       assert.ok(ui.frame().includes(draft));
       assert.match(ui.frame(), /먼저 저장\/전송/);
-      assert.match(ui.frame(), /포커스: composer:space:rooftop/);
+      assert.match(ui.frame(), /Enter 전송/);
       assert.equal(commits.length, 0);
     }
     await ui.send('\x1b[200~prefix\x1b[<0;48;26M\x1b[<0;48;26m\x03suffix\x1b[201~');
     assert.ok(ui.frame().includes(draft));
     assert.match(ui.frame(), /제어문자/);
-    assert.match(ui.frame(), /포커스: composer:space:rooftop/);
+    assert.match(ui.frame(), /Enter 전송/);
     assert.equal(ui.shutdowns(), 0);
     assert.equal(commits.length, 0);
     await ui.send('\x1b');
     assert.ok(!ui.frame().includes(draft));
-    assert.match(ui.frame(), /로컬 채팅 작성/);
+    assert.match(ui.frame(), /채팅 작성/);
   } finally { await ui.close(); }
 });
 
@@ -333,12 +333,12 @@ test('uncertain chat keeps committed history unchanged and retries the exact ope
     await ui.send('\r');
     await ui.send('실패한 메시지\r');
     assert.equal(calls.length, 1);
-    assert.doesNotMatch(ui.frame(), /작성자 · 로컬 ·/);
+    assert.doesNotMatch(ui.frame(), /작성자 ·/);
     assert.match(ui.frame(), /실패한 메시지/);
     current.reject(new StorageError('저장 결과 불확실', true));
     await ui.flush();
     await ui.send('추가하면안됨\x1b');
-    assert.doesNotMatch(ui.frame(), /작성자 · 로컬 ·/);
+    assert.doesNotMatch(ui.frame(), /작성자 ·/);
     assert.doesNotMatch(ui.frame(), /추가하면안됨/);
     current = deferred<StateV1>();
     await ui.send('\r\r');
@@ -346,8 +346,8 @@ test('uncertain chat keeps committed history unchanged and retries the exact ope
     assert.equal(calls[0], calls[1]);
     current.resolve(calls[1]!);
     await ui.flush();
-    assert.match(ui.frame(), /작성자 · 로컬 ·/);
-    assert.match(ui.frame(), /로컬 저장 완료/);
+    assert.match(ui.frame(), /작성자 ·/);
+    assert.match(ui.frame(), /저장 완료/);
     assert.equal(calls[1]!.chatMessages.length, 1);
   } finally { await ui.close(); }
 });

@@ -534,7 +534,7 @@ export function WorldApp({
       return;
     }
     if (!moderationService) {
-      setStatusNotice({ tone: 'warning', message: '신고 서비스가 연결되지 않았습니다.' });
+      setStatusNotice({ tone: 'warning', message: '현재 신고 기능을 이용할 수 없습니다.' });
       return;
     }
     setPaletteOpen(false);
@@ -664,7 +664,7 @@ export function WorldApp({
         disabled: !recruitmentService,
         onActivate: () => {
           if (!recruitmentService) {
-            setStatusNotice({ tone: 'warning', message: '모집 게시판 서비스가 연결되지 않았습니다.' });
+            setStatusNotice({ tone: 'warning', message: '현재 모집 게시판을 이용할 수 없습니다.' });
             return;
           }
           enterTarget({ kind: 'space', spaceId: 'space:recruitment' });
@@ -1415,7 +1415,7 @@ export function WorldApp({
           paddingY={1}
         >
           <Text color={tokens.ink.ink1}>
-            {pub?.description ?? '해당 공간 어댑터가 연결되면 상세 화면이 표시됩니다.'}
+            {pub?.description ?? '현재 이 공간을 불러올 수 없습니다.'}
           </Text>
           <Box marginTop={1}>
             <Text color={tokens.ink.ink3}>Esc를 누르면 홈 메뉴로 복귀합니다.</Text>
@@ -1501,7 +1501,7 @@ export function WorldApp({
                 <Text bold color={tokens.accent.primary}>
                   {GLYPHS.accentBar} {GLYPHS.pointer}{' '}
                 </Text>
-                공간 이동, 테마 변경(16종), 유저 검색...
+                공간 이동, 테마 변경, 유저 검색...
               </Text>
               <PillTag tokens={tokens} tone="accent" label="Ctrl+K" />
             </ClickableBox>
@@ -1558,7 +1558,7 @@ export function WorldApp({
               overflow="hidden"
             >
               <Text color={tokens.ink.ink4} bold>
-                {GLYPHS.accentBar} LIVE PULSE
+                {GLYPHS.accentBar} 최근 소식
               </Text>
               <Text color={tokens.ink.ink2} wrap="truncate-end">
                 <Text color={tokens.accent.secondary}>{GLYPHS.pin} 공지 </Text>
@@ -1877,7 +1877,7 @@ export function WorldApp({
       railFocused={railFocused && screen.kind === 'world'}
       railCursor={railCursor}
       inspector={screen.kind === 'world' ? renderInspector() : undefined}
-      inspectorTitle="INSPECTOR"
+      inspectorTitle="정보"
       inspectorVisible={inspectorVisible && screen.kind === 'world'}
       notice={statusNotice}
       keyHints={worldHints}

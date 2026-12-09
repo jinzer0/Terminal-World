@@ -303,7 +303,7 @@ export function AuthGateScreen({
       }
       if (mode === 'recover') {
         if (!onRecover) {
-          setError('계정 복구 서비스가 아직 연결되지 않았어요.');
+          setError('현재 계정 복구를 이용할 수 없어요.');
           return;
         }
         const res = onRecover({ loginId, recoveryCode, newPassword: password });
@@ -339,7 +339,7 @@ export function AuthGateScreen({
     (input, key) => {
       if (signupReceipt) {
         if (input === 'c' || input === 'C') {
-          handleCopyCode(signupReceipt.recoveryCode, '복구 코드를 클립보드에 복사했습니다 (OSC 52).');
+          handleCopyCode(signupReceipt.recoveryCode, '복구 코드를 클립보드에 복사했습니다.');
           return;
         }
         if (key.return || input === ' ') {
@@ -350,7 +350,7 @@ export function AuthGateScreen({
 
       if (recoveryReceipt) {
         if ((input === 'c' || input === 'C') && recoveryReceipt.recoveryCode) {
-          handleCopyCode(recoveryReceipt.recoveryCode, '새 복구 코드를 클립보드에 복사했습니다 (OSC 52).');
+          handleCopyCode(recoveryReceipt.recoveryCode, '새 복구 코드를 클립보드에 복사했습니다.');
           return;
         }
         if (key.return || input === ' ') {
@@ -462,7 +462,7 @@ export function AuthGateScreen({
             <KeyValueRow
               tokens={t}
               label="복사 안내"
-              value="마우스 드래그 또는 c 키(OSC 52)"
+              value="마우스 드래그 또는 c 키"
               labelWidth={10}
               maxWidth={innerWidth}
               valueColor={t.ink.ink3}
@@ -479,7 +479,7 @@ export function AuthGateScreen({
               shortcut="c"
               label="복구 코드 복사"
               onClick={() =>
-                handleCopyCode(signupReceipt.recoveryCode, '복구 코드를 클립보드에 복사했습니다 (OSC 52).')
+                handleCopyCode(signupReceipt.recoveryCode, '복구 코드를 클립보드에 복사했습니다.')
               }
             />
             <ActionButton
@@ -550,7 +550,7 @@ export function AuthGateScreen({
                 <KeyValueRow
                   tokens={t}
                   label="복사 안내"
-                  value="마우스 드래그 또는 c 키(OSC 52)"
+                  value="마우스 드래그 또는 c 키"
                   labelWidth={10}
                   maxWidth={innerWidth}
                   valueColor={t.ink.ink3}
@@ -572,7 +572,7 @@ export function AuthGateScreen({
                 onClick={() =>
                   handleCopyCode(
                     recoveryReceipt.recoveryCode,
-                    '새 복구 코드를 클립보드에 복사했습니다 (OSC 52).',
+                    '새 복구 코드를 클립보드에 복사했습니다.',
                   )
                 }
               />
@@ -848,11 +848,6 @@ export function AuthGateScreen({
                   </Text>
                 ))}
               </Box>
-              <Box marginTop={1}>
-                <Text color={t.ink.ink2} wrap="wrap">
-                  개발자들이 터미널을 떠나지 않고 함께 집중하고 대화하는 공간
-                </Text>
-              </Box>
             </Box>
 
             <Box flexDirection="column" gap={1}>
@@ -926,7 +921,6 @@ export function AuthGateScreen({
         variant="editorial"
         title="TERMINAL WORLD · 접속 게이트"
         subtitle={t.label}
-        rightMeta="SSH / TUI"
         focused
         width={containerWidth}
         height={height}

@@ -313,7 +313,7 @@ export function AccountSecurityScreen({
     setErrorMessage('');
     setStatusMessage('');
     if (!onApproveCode) {
-      setErrorMessage('연동 승인 어댑터가 아직 연결되지 않았어요.');
+      setErrorMessage('현재 연동 승인을 이용할 수 없어요.');
       return;
     }
     try {
@@ -386,7 +386,7 @@ export function AccountSecurityScreen({
 
       if (tab === 'recovery' && issuedRecoveryCode && (input === 'c' || input === 'C') && activeField !== 'recoveryPassword') {
         if (copyToTerminalClipboard(stdout, issuedRecoveryCode)) {
-          setStatusMessage('새 복구 코드를 클립보드에 복사했습니다 (OSC 52).');
+          setStatusMessage('새 복구 코드를 클립보드에 복사했습니다.');
         }
         return;
       }
@@ -719,7 +719,7 @@ export function AccountSecurityScreen({
                   </Text>
                   <Box marginTop={0} gap={2} flexDirection="row">
                     <Text color={t.ink.ink3} wrap="truncate-end">
-                      마우스 드래그 또는 c 키로 복사 (OSC 52)
+                      마우스 드래그 또는 c 키로 복사
                     </Text>
                     <ActionButton
                       tokens={t}
@@ -727,7 +727,7 @@ export function AccountSecurityScreen({
                       label="클립보드 복사"
                       onClick={() => {
                         if (copyToTerminalClipboard(stdout, issuedRecoveryCode)) {
-                          setStatusMessage('새 복구 코드를 클립보드에 복사했습니다 (OSC 52).');
+                          setStatusMessage('새 복구 코드를 클립보드에 복사했습니다.');
                         }
                       }}
                     />
@@ -854,7 +854,7 @@ export function AccountSecurityScreen({
                 }
               />
               {!moderationService ? (
-                <EmptyState tokens={t} title="신고 서비스가 연결되지 않았어요." />
+                <EmptyState tokens={t} title="현재 신고 내역을 불러올 수 없어요." />
               ) : reports.length === 0 ? (
                 <EmptyState
                   tokens={t}

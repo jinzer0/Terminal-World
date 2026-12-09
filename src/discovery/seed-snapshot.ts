@@ -394,7 +394,7 @@ export const SEED_DEMO_EXPLANATIONS: readonly SeedDemoExplanationSpec[] = [
     issueId: 'miri-dev/ansi-canvas#41',
     sourceCheckedAt: SEED_SNAPSHOT_CHECKED_AT,
     availabilityState: 'unavailable',
-    unavailableReason: '근거 자료 부족 또는 의도된 데모 설명 불가 케이스로 설정되어 있습니다.',
+    unavailableReason: '요약을 생성할 근거가 부족합니다.',
     demoAuthoredAt: SEED_DEMO_AUTHORED_AT,
     summary: null,
     backgroundKnowledge: null,

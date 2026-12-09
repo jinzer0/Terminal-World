@@ -24,6 +24,6 @@ export const EXAMPLE_USERS = Object.freeze([
 export type ExampleTerminalId = (typeof EXAMPLE_USERS)[number]['terminalId'];
 export const SEED_CHAT_MESSAGES = Object.freeze([
   Object.freeze({ id: 'seed:rooftop:welcome', origin: 'example', authorId: 'example:mina', roomId: 'space:rooftop', text: 'RoofTop에 오신 것을 환영해요.' }),
-  Object.freeze({ id: 'seed:rooftop:local-only', origin: 'example', authorId: 'example:jun', roomId: 'space:rooftop', text: '이곳의 새 메시지는 내 기기에만 저장돼요.' }),
+  Object.freeze({ id: 'seed:rooftop:local-only', origin: 'example', authorId: 'example:jun', roomId: 'space:rooftop', text: '오늘도 좋은 하루 보내세요.' }),
 ] as const);
 export const DEFAULT_PROFILE = Object.freeze({ introduction: '나만의 작은 터미널입니다.', status: '둘러보는 중', asciiPresetId: 'ascii:cat', themeId: 'theme:slate' } as const);

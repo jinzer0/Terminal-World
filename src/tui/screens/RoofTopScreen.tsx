@@ -235,7 +235,7 @@ export function RoofTopScreen({
       reloadMessages();
     } catch (error) {
       const err = toServiceError(error);
-      setNotice({ tone: 'error', message: `${err.message} (재전송 시 동일 키로 중복 방지)` });
+      setNotice({ tone: 'error', message: err.message });
     }
   }, [actor.memberId, chatService, draft, isGuest, reloadMessages]);
 

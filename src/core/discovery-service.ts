@@ -540,8 +540,7 @@ export class DiscoveryService {
         stale: false,
         latestUnconfirmed: false,
         fallbackErrorCode: null,
-        scopeNote:
-          '질의 조건에 해당하는 공개 저장소 누적 스타 순위(대규모 포함)이며 전체 GitHub 순위나 최근 7일 추세를 의미하지 않습니다.',
+        scopeNote: '누적 스타 기준 저장소',
         classificationCriteria: CONFIRMED_CLASSIFICATION_CRITERIA,
       };
     }
@@ -580,8 +579,7 @@ export class DiscoveryService {
             stale: false,
             latestUnconfirmed: false,
             fallbackErrorCode: null,
-            scopeNote:
-              '질의 조건에 해당하는 공개 저장소 누적 스타 순위(대규모 포함)이며 전체 GitHub 순위나 최근 7일 추세를 의미하지 않습니다.',
+            scopeNote: '누적 스타 기준 저장소',
             classificationCriteria: CONFIRMED_CLASSIFICATION_CRITERIA,
           };
         }
@@ -608,8 +606,7 @@ export class DiscoveryService {
           stale: false,
           latestUnconfirmed: false,
           fallbackErrorCode: null,
-          scopeNote:
-            '질의 조건에 해당하는 공개 저장소 누적 스타 순위(대규모 포함)이며 전체 GitHub 순위나 최근 7일 추세를 의미하지 않습니다.',
+          scopeNote: '누적 스타 기준 저장소',
           classificationCriteria: CONFIRMED_CLASSIFICATION_CRITERIA,
         };
       } catch (err) {
@@ -628,8 +625,7 @@ export class DiscoveryService {
             stale: true,
             latestUnconfirmed: true,
             fallbackErrorCode: serviceErr.code,
-            scopeNote:
-              '외부 조회 지연/한도로 인해 마지막 확인 캐시 자료를 표시합니다. 최신 여부는 미확인입니다.',
+            scopeNote: '누적 스타 기준 저장소 (캐시)',
             classificationCriteria: CONFIRMED_CLASSIFICATION_CRITERIA,
           };
         }
@@ -647,8 +643,7 @@ export class DiscoveryService {
             stale: true,
             latestUnconfirmed: true,
             fallbackErrorCode: serviceErr.code,
-            scopeNote:
-              '외부 조회 지연/한도로 인해 내장 시드 스냅샷을 표시합니다. 최신 순위/상태가 아닐 수 있습니다.',
+            scopeNote: '누적 스타 기준 저장소 (캐시)',
             classificationCriteria: CONFIRMED_CLASSIFICATION_CRITERIA,
           };
         }
@@ -684,8 +679,7 @@ export class DiscoveryService {
         stale: false,
         latestUnconfirmed: false,
         fallbackErrorCode: null,
-        selectionPolicyNote:
-          '열린 이슈만 표시하며 PR·닫힘·삭제/접근 불가 이슈는 제외하고 중소규모·신생(365일 미만) 저장소를 우선 정렬합니다.',
+        selectionPolicyNote: '최근 트렌딩 저장소',
         classificationCriteria: CONFIRMED_CLASSIFICATION_CRITERIA,
       };
     }
@@ -721,8 +715,7 @@ export class DiscoveryService {
             stale: false,
             latestUnconfirmed: false,
             fallbackErrorCode: null,
-            selectionPolicyNote:
-              '열린 이슈만 표시하며 PR·닫힘·삭제/접근 불가 이슈는 제외하고 중소규모·신생(365일 미만) 저장소를 우선 정렬합니다.',
+            selectionPolicyNote: '최근 트렌딩 저장소',
             classificationCriteria: CONFIRMED_CLASSIFICATION_CRITERIA,
           };
         }
@@ -749,8 +742,7 @@ export class DiscoveryService {
           stale: false,
           latestUnconfirmed: false,
           fallbackErrorCode: null,
-          selectionPolicyNote:
-            '열린 이슈만 표시하며 PR·닫힘·삭제/접근 불가 이슈는 제외하고 중소규모·신생(365일 미만) 저장소를 우선 정렬합니다.',
+          selectionPolicyNote: '최근 트렌딩 저장소',
           classificationCriteria: CONFIRMED_CLASSIFICATION_CRITERIA,
         };
       } catch (err) {
@@ -767,8 +759,7 @@ export class DiscoveryService {
             stale: true,
             latestUnconfirmed: true,
             fallbackErrorCode: serviceErr.code,
-            selectionPolicyNote:
-              '외부 조회 지연/한도로 인해 마지막 확인 캐시 자료를 표시합니다. 최신 상태는 미확인입니다.',
+            selectionPolicyNote: '최근 트렌딩 저장소 (캐시)',
             classificationCriteria: CONFIRMED_CLASSIFICATION_CRITERIA,
           };
         }
@@ -785,8 +776,7 @@ export class DiscoveryService {
             stale: true,
             latestUnconfirmed: true,
             fallbackErrorCode: serviceErr.code,
-            selectionPolicyNote:
-              '외부 조회 지연/한도로 인해 내장 시드 스냅샷을 표시합니다. 최신 상태가 아닐 수 있습니다.',
+            selectionPolicyNote: '최근 트렌딩 저장소 (캐시)',
             classificationCriteria: CONFIRMED_CLASSIFICATION_CRITERIA,
           };
         }
@@ -919,7 +909,7 @@ export class DiscoveryService {
             fallbackErrorCode: serviceErr.code,
             statusNotice:
               this.buildIssueStateNotice(existing.sourceState) ??
-              '외부 조회 지연/한도로 인해 마지막 확인 자료를 표시합니다. 최신 여부는 미확인입니다.',
+              '일시적으로 캐시된 정보를 표시합니다.',
           };
         }
         throw serviceErr;

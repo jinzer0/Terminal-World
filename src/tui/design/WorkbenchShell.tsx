@@ -95,7 +95,7 @@ export function WorkbenchShell({
   railFocused,
   railCursor,
   inspector,
-  inspectorTitle = 'INSPECTOR',
+  inspectorTitle = '정보',
   inspectorVisible = false,
   notice,
   keyHints,
@@ -164,7 +164,7 @@ export function WorkbenchShell({
     >
       <Box justifyContent="space-between" marginBottom={1}>
         <Text bold color={railFocused ? tokens.accent.primary : tokens.ink.ink3}>
-          {railFocused ? `${GLYPHS.accentBar} ` : '  '}SPACES
+          {railFocused ? `${GLYPHS.accentBar} ` : '  '}공간
         </Text>
         <Text color={tokens.ink.ink4}>[</Text>
       </Box>

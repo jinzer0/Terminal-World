@@ -53,9 +53,7 @@ interface NoticeState {
   message: string;
 }
 
-const INTRO_LINE_1 = '현재 세션이 Living Room에 머무르면 자리 비움(AFK)으로 표시돼요.';
-const INTRO_LINE_2 =
-  '다중 세션 사용 시 모든 활성 세션이 Living Room에 있을 때만 자리 비움, 하나라도 밖이면 온라인이에요.';
+const INTRO_LINE_1 = 'Living Room에 머무르는 동안 자리 비움(AFK)으로 표시돼요.';
 
 function countWrappedRows(text: string, maxWidth: number): number {
   const safeWidth = Math.max(10, maxWidth);
@@ -164,8 +162,7 @@ export function LivingRoomScreen({
   }, [actor.sessionId, onBack, onReturnToLobby, presenceService]);
 
   const contentWidth = Math.min(LAYOUT.maxReadingWidth, Math.max(24, width - 4));
-  const introRows =
-    countWrappedRows(INTRO_LINE_1, contentWidth) + countWrappedRows(INTRO_LINE_2, contentWidth);
+  const introRows = countWrappedRows(INTRO_LINE_1, contentWidth);
   const noticeRows = notice ? 1 : 0;
   // Panel title (1) + introRows + marginTop (1) + myPresence (1) + PillTag strip (1) + Divider (1) + ActionBar (1) + NoticeBanner (0|1)
   const listHeight = Math.max(3, height - 6 - introRows - noticeRows);
@@ -225,9 +222,6 @@ export function LivingRoomScreen({
         <Box flexDirection="column" width={contentWidth} overflow="hidden">
           <Text color={tokens.fg.primary} wrap="wrap">
             {INTRO_LINE_1}
-          </Text>
-          <Text color={tokens.fg.muted} wrap="wrap">
-            {INTRO_LINE_2}
           </Text>
         </Box>
 

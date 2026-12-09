@@ -203,8 +203,8 @@ test('Persistent Workbench renders SPACES rail, INSPECTOR, Ctrl+K palette, and 1
     await instance.waitUntilRenderFlush();
     await delay(40);
     const initialOut = term.output();
-    assert.match(initialOut, /SPACES/);
-    assert.match(initialOut, /INSPECTOR/);
+    assert.match(initialOut, /공간/);
+    assert.match(initialOut, /정보/);
     assert.match(initialOut, /공간 카드/);
     assert.match(initialOut, /▎/); // modern borderless accent bar on selected tile
     assert.match(initialOut, /@워크벤치/);
@@ -221,7 +221,7 @@ test('Persistent Workbench renders SPACES rail, INSPECTOR, Ctrl+K palette, and 1
     term.stdin.write('\x1b');
     await delay(140);
     await instance.waitUntilRenderFlush();
-    assert.match(term.output(), /SPACES/);
+    assert.match(term.output(), /공간/);
 
     // Press '1' -> direct jump to Lobby inside Persistent Workbench
     term.clear();
@@ -230,7 +230,7 @@ test('Persistent Workbench renders SPACES rail, INSPECTOR, Ctrl+K palette, and 1
     await instance.waitUntilRenderFlush();
     const lobbyOut = term.output();
     assert.match(lobbyOut, /LOBBY/);
-    assert.match(lobbyOut, /SPACES/);
+    assert.match(lobbyOut, /공간/);
   } finally {
     instance.unmount();
     await instance.waitUntilExit();

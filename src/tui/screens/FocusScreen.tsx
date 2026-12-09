@@ -235,7 +235,7 @@ export function FocusScreen({
         focusService.startFocus(actor.memberId, actor.sessionId);
         setNotice({
           tone: 'success',
-          message: '집중 추적을 시작했어요 (목표 시간 없음).',
+          message: '집중을 시작했어요.',
         });
       }
       refresh();
@@ -442,7 +442,7 @@ export function FocusScreen({
                 {bodyHeight >= 16 ? (
                   <Box marginTop={1} overflow="hidden">
                     <Text color={tokens.ink.ink4} wrap="truncate-end">
-                      목표 시간 없음 {GLYPHS.dot} 세션 종료 시 마지막 확인 시각까지 자동 저장
+                      세션 종료 시 누적 시간이 자동 저장됩니다
                     </Text>
                   </Box>
                 ) : null}
@@ -491,7 +491,7 @@ export function FocusScreen({
                 {bodyHeight >= 8 ? (
                   <Box marginTop={1} overflow="hidden">
                     <Text color={tokens.ink.ink4} wrap="truncate-end">
-                      목표 시간 없음 {GLYPHS.dot} 세션 종료 시 마지막 확인 시각까지 자동 저장
+                      세션 종료 시 누적 시간이 자동 저장됩니다
                     </Text>
                   </Box>
                 ) : null}

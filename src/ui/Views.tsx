@@ -46,24 +46,24 @@ function InputRow({ props, field, value }: { props: ViewProps; field: string; va
 
 function Composer({ props, target }: { props: ViewProps; target: string }) {
   return <Box flexDirection="column" height={4} flexShrink={0}>
-    <Text color={PALETTE.muted}>로컬 작성 · Enter 전송 · Esc 취소</Text>
+    <Text color={PALETTE.muted}>Enter 전송 · Esc 취소</Text>
     <InputRow props={props} field={`composer:${target}`} value={props.draft} />
     <Box><Action width={16} label="전송 / 재시도" focused={props.focus === 'composer:send'} disabled={props.disabled} onClick={() => props.onAction(0)} /><Action width={12} label="취소" focused={props.focus === 'composer:cancel'} disabled={props.disabled} onClick={() => props.onAction(1)} /></Box>
-    <Text color={PALETTE.error} wrap="truncate-end">{props.notice || '내 기기에만 저장 · 실제 전달 없음'}</Text>
+    <Text color={PALETTE.error} wrap="truncate-end">{props.notice}</Text>
   </Box>;
 }
 
 export function Lobby(props: ViewProps) {
   return <Box flexDirection="column" height={props.height}>
     <Body props={props} lines={props.lines} height={props.height - 3} />
-    {EXAMPLE_USERS.map((user, index) => <Action key={user.id} width={props.width} label={`${user.nickname} · 예시 사용자 방문`} focused={props.focus === 'content' && props.action === index} disabled={props.disabled} onClick={() => props.onVisit(index + 3)} />)}
+    {EXAMPLE_USERS.map((user, index) => <Action key={user.id} width={props.width} label={`${user.nickname} 방문`} focused={props.focus === 'content' && props.action === index} disabled={props.disabled} onClick={() => props.onVisit(index + 3)} />)}
   </Box>;
 }
 export function RoofTop(props: ViewProps) {
   const composing = props.focus.startsWith('composer:');
   return <Box flexDirection="column" height={props.height}>
     <Body props={props} lines={props.lines} height={props.height - (composing ? 4 : 1)} />
-    {composing ? <Composer props={props} target="space:rooftop" /> : <Action width={props.width} label="로컬 채팅 작성" focused={props.focus === 'content'} disabled={props.disabled} onClick={() => props.onAction(0)} />}
+    {composing ? <Composer props={props} target="space:rooftop" /> : <Action width={props.width} label="채팅 작성" focused={props.focus === 'content'} disabled={props.disabled} onClick={() => props.onAction(0)} />}
   </Box>;
 }
 function EditForm({ props }: { props: ViewProps }) {
@@ -85,6 +85,6 @@ export function PersonalTerminal(props: ViewProps & { index: number }) {
   const controls = props.edits ? 10 : composing ? 4 : 1;
   return <Box flexDirection="column" width={props.width} height={props.height} backgroundColor={THEMES[owner.themeId].background}>
     <Body props={props} theme={owner.themeId} lines={props.lines} height={props.height - controls} />
-    {props.edits ? <EditForm props={props} /> : composing ? <Composer props={props} target={EXAMPLE_USERS[props.index - 3]!.terminalId} /> : <Action width={props.width} label={props.index === 2 ? '내 프로필 편집' : '로컬 방명록 작성'} focused={props.focus === 'content'} disabled={props.disabled} onClick={() => props.onAction(0)} />}
+    {props.edits ? <EditForm props={props} /> : composing ? <Composer props={props} target={EXAMPLE_USERS[props.index - 3]!.terminalId} /> : <Action width={props.width} label={props.index === 2 ? '내 프로필 편집' : '방명록 작성'} focused={props.focus === 'content'} disabled={props.disabled} onClick={() => props.onAction(0)} />}
   </Box>;
 }

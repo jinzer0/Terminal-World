@@ -26,14 +26,14 @@ function wrapMeasuredLines(values: readonly string[], width: number, measure: (p
 }
 
 function lobbyLines(): string[] {
-  return ['로비 · 로컬 프로토타입', '예시 사용자 · 실제 접속 아님', 'RoofTop에서 내 기기에만 남는 채팅을 작성하세요.', '내 터미널에서 소개와 상태, ASCII와 테마를 꾸미세요.'];
+  return ['로비', 'RoofTop에서 채팅을 작성해 보세요.', '내 터미널에서 소개와 상태, ASCII와 테마를 꾸밀 수 있어요.'];
 }
 function localHeader(state: StateV1, entry: ChatMessage | GuestbookEntry): string {
-  return `${state.profile.nickname} · 로컬 · ${new Date(entry.createdAt).toLocaleString()}`;
+  return `${state.profile.nickname} · ${new Date(entry.createdAt).toLocaleString()}`;
 }
 function profileLines(state: StateV1, route: number, edits: ProfileEdits | null): string[] {
   const owner = route === 2 ? { ...state.profile, ...edits } : EXAMPLE_USERS[route - 3]!;
-  return [`${owner.nickname} · ${route === 2 ? '내 터미널 / 로컬' : '예시 사용자 · 실제 접속 아님'}`, owner.introduction, `상태: ${owner.status}`, ASCII_PRESETS[owner.asciiPresetId].art];
+  return [`${owner.nickname}${route === 2 ? ' · 내 터미널' : ''}`, owner.introduction, `상태: ${owner.status}`, ASCII_PRESETS[owner.asciiPresetId].art];
 }
 type EntryRows = { text: string; date: string; nickname: string; rows: readonly string[] };
 type RouteRows = { state: StateV1; preview: string; rows: readonly string[] };
@@ -107,12 +107,12 @@ export function createViewLayout(): (state: StateV1, route: number, edits: Profi
     let rows: string[];
     if (route === 0) rows = wrapMeasuredLines(lobbyLines(), width, measure);
     else if (route === 1) {
-      rows = wrapMeasuredLines(SEED_CHAT_MESSAGES.map(entry => `${EXAMPLE_USERS.find(user => user.id === entry.authorId)!.nickname} · 예시\n${entry.text}`), width, measure);
+      rows = wrapMeasuredLines(SEED_CHAT_MESSAGES.map(entry => `${EXAMPLE_USERS.find(user => user.id === entry.authorId)!.nickname}\n${entry.text}`), width, measure);
       for (const entry of state.chatMessages) for (const line of entryRows(entry)) rows.push(line);
     } else {
       rows = wrapMeasuredLines(profileLines(state, route, edits), width, measure);
       if (route !== 2) {
-        rows.push(...wrapMeasuredLines(['방명록 · 내 기기에만 저장 / 원격 전달 없음'], width, measure));
+        rows.push(...wrapMeasuredLines(['방명록'], width, measure));
         const target = EXAMPLE_USERS[route - 3]!.terminalId;
         for (const entry of state.guestbookEntries) if (entry.targetTerminalId === target) for (const line of entryRows(entry)) rows.push(line);
       }

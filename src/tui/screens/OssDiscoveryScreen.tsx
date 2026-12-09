@@ -59,27 +59,27 @@ const OSS_TABS: readonly TabBarItem[] = [
   {
     id: 'issues',
     shortcut: '1',
-    label: '기여 이슈 탐색 + 데모 AI 설명',
-    compactLabel: '기여 이슈 + AI',
+    label: '기여 이슈 탐색',
+    compactLabel: '기여 이슈',
   },
   {
     id: 'popular',
     shortcut: '2',
-    label: '공개 인기 저장소',
+    label: '인기 저장소',
     compactLabel: '인기 저장소',
   },
 ];
 
 function formatError(err: unknown): string {
   if (err instanceof ServiceError) {
-    return `[${err.code}] ${err.message}`;
+    return err.message;
   }
   if (err instanceof Error) return err.message;
   return '오픈소스 탐색 요청을 처리하지 못했어요.';
 }
 
 function originLabel(origin: 'live_github' | 'seed_snapshot'): string {
-  return origin === 'live_github' ? '실시간 GitHub' : '시드 스냅샷';
+  return origin === 'live_github' ? 'GitHub' : '캐시';
 }
 
 function formatKstShort(iso: string): string {
@@ -245,23 +245,12 @@ function buildDetailLines(
   lines.push({
     kind: 'card',
     text: truncateByWidth(
-      `[데모 응답 · mode: ${explanation.mode} · 상태: ${explanation.availabilityState}]`,
+      `이슈 요약 · 확인 ${formatKstShort(explanation.sourceCheckedAt)}`,
       cardTextWidth,
     ),
-    color: tokens.status.warning,
+    color: tokens.accent.primary,
     bold: true,
   });
-  for (const row of wrapTextToWidth(explanation.disclaimer, cardTextWidth)) {
-    lines.push({ kind: 'card', text: row, color: tokens.ink.ink3 });
-  }
-  for (const row of wrapTextToWidth(
-    `자료 확인: ${formatKstShort(explanation.sourceCheckedAt)} · 데모 작성: ${
-      explanation.demoAuthoredAt ? formatKstShort(explanation.demoAuthoredAt) : '없음'
-    }`,
-    cardTextWidth,
-  )) {
-    lines.push({ kind: 'card', text: row, color: tokens.ink.ink3 });
-  }
 
   if (explanation.availabilityState === 'available') {
     const sections: Array<{ text: string; color: string | undefined }> = [
@@ -269,15 +258,15 @@ function buildDetailLines(
       { text: `필요 배경지식: ${explanation.backgroundKnowledge}`, color: tokens.fg.primary },
       { text: `추천 이유: ${explanation.recommendationReason}`, color: tokens.fg.primary },
       {
-        text: `사실(Facts): ${explanation.facts.join(' | ') || '없음'}`,
+        text: `확인된 정보: ${explanation.facts.join(' | ') || '없음'}`,
         color: tokens.status.success,
       },
       {
-        text: `추론(Inferences): ${explanation.inferences.join(' | ') || '없음'}`,
+        text: `참고: ${explanation.inferences.join(' | ') || '없음'}`,
         color: tokens.accent.primary,
       },
       {
-        text: `미확인(Unknowns): ${explanation.unknowns.join(' | ') || '없음'}`,
+        text: `확인 필요: ${explanation.unknowns.join(' | ') || '없음'}`,
         color: tokens.status.warning,
       },
     ];
@@ -287,9 +276,9 @@ function buildDetailLines(
       }
     }
   } else {
-    const unavailableText = `설명 없음(unavailable): ${
+    const unavailableText = `요약 없음: ${
       explanation.unavailableReason ??
-      '데모 설명을 제공할 수 없습니다. 위 원문 URL에서 직접 확인하세요.'
+      '원문 URL에서 직접 확인해 주세요.'
     }`;
     for (const row of wrapTextToWidth(unavailableText, cardTextWidth)) {
       lines.push({ kind: 'card', text: row, color: tokens.status.error });
@@ -612,7 +601,6 @@ export function OssDiscoveryScreen({
       <Panel
         tokens={tokens}
         title={width < 96 ? 'OSS DISCOVERY' : 'OSS DISCOVERY · 오픈소스 탐색'}
-        subtitle={width >= 108 ? '비인증 공개 GitHub + 데모 AI' : undefined}
         rightMeta={rightMeta}
         focused={!editingField}
         flexGrow={1}
@@ -687,9 +675,7 @@ export function OssDiscoveryScreen({
           <NoticeBanner
             tokens={tokens}
             tone="warning"
-            message={`최신 여부 미확인(stale) · 출처=${originLabel(activeMeta.dataOrigin)} · 확인=${formatKstShort(activeMeta.checkedAt)}${
-              activeMeta.fallbackErrorCode ? ` · 사유=${activeMeta.fallbackErrorCode}` : ''
-            }`}
+            message={`캐시된 목록 표시 중 · 확인 ${formatKstShort(activeMeta.checkedAt)}`}
           />
         ) : null}
 
@@ -861,8 +847,7 @@ function IssuesTabPane({
   return (
     <ClickableBox flexDirection="column" flexGrow={1} overflow="hidden" onWheel={onWheel}>
       <Text color={tokens.fg.muted} wrap="truncate-end">
-        {result?.selectionPolicyNote ??
-          '중소규모(0~9,999 스타) · 신생(365일 미만) 우선 · 열린 이슈만 표시 · 7일 관찰 창 기준'}
+        {result?.selectionPolicyNote ?? '최근 트렌딩 저장소'}
       </Text>
       {items.length === 0 ? (
         <EmptyState tokens={tokens} title="조건에 맞는 열린 기여 이슈가 없습니다." />
@@ -913,8 +898,7 @@ function PopularReposTabPane({
   return (
     <ClickableBox flexDirection="column" flexGrow={1} overflow="hidden" onWheel={onWheel}>
       <Text color={tokens.fg.muted} wrap="truncate-end">
-        {result?.scopeNote ??
-          '누적 스타 내림차순 공개 저장소 목록(대규모 포함 · 누적 스타는 최근 7일 추세나 기여 적합성 근거가 아님)'}
+        {result?.scopeNote ?? '누적 스타 기준 저장소'}
       </Text>
       {items.length === 0 ? (
         <EmptyState tokens={tokens} title="조건에 맞는 공개 저장소가 없습니다." />

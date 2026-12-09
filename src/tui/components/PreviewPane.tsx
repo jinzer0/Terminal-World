@@ -20,7 +20,6 @@ export function PreviewPane({ preview, width = 76 }: PreviewPaneProps) {
       tokens={tokens}
       title={`미리보기 · @${preview.nickname}`}
       subtitle={tokens.label}
-      rightMeta="저장 전 · 공개 미변경"
       focused
       width={width}
       paddingX={1}

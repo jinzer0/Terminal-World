@@ -1055,7 +1055,7 @@ export function RecruitmentScreen({
               </Box>
             </Box>
             <Text color={tokens.ink.ink3} wrap="truncate-end">
-              작성자: @{selectedDetail.authorNickname} {GLYPHS.dot} 마감(UTC): {selectedDetail.deadlineAt}
+              작성자: @{selectedDetail.authorNickname} {GLYPHS.dot} 마감일: {selectedDetail.deadlineAt}
             </Text>
             <Divider tokens={tokens} width={detailReadingWidth} />
             <KeyValueRow

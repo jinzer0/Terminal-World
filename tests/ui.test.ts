@@ -19,7 +19,7 @@ test('linear wrapping preserves CJK, combining and ZWJ graphemes and explicit em
 test('cached scalar and complex widths match canonical zero-width and emoji layout', () => {
   const state = appendChat(createProfile('폭 정확성', { now }), 'A\u200b\u115f\u1160é👩‍💻🌱B', { now });
   const entry = state.chatMessages[0]!;
-  const source = `${state.profile.nickname} · 로컬 · ${new Date(entry.createdAt).toLocaleString()}\n${entry.text}`;
+  const source = `${state.profile.nickname} · ${new Date(entry.createdAt).toLocaleString()}\n${entry.text}`;
   const layout = createViewLayout();
   for (const width of [4, 5, 4, 6, 5]) {
     const expected = wrapLines([source], width);
@@ -33,8 +33,8 @@ test('shared layout keeps immutable row identity across focus/draft previews and
   const layout = createViewLayout();
   const chat = layout(state, 1, null, 71);
   assert.ok(chat.includes('저장한 메시지'));
-  assert.equal(chat.filter(line => line.endsWith(' · 예시')).length, 2);
-  assert.equal(chat.filter(line => line.includes('작성자 · 로컬 ·')).length, 1);
+  assert.equal(chat.filter(line => line === 'Mina' || line === 'Jun').length, 2);
+  assert.equal(chat.filter(line => line.includes('작성자 ·')).length, 1);
   const mina = layout(state, 3, null, 71);
   assert.ok(mina.includes('Mina only'));
   assert.ok(!mina.includes('Jun only'));

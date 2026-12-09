@@ -183,22 +183,22 @@ export const TUI_THEME_LABELS: Record<TuiThemeId, string> = {
 };
 
 export const TUI_THEME_DESCRIPTIONS: Record<TuiThemeId, string> = {
-  'catppuccin-mocha': '부드러운 파스텔 모카 다크 팔레트',
-  'catppuccin-latte': '포근한 파스텔 라떼 라이트 팔레트',
-  'gruvbox-dark': '따뜻한 레트로 그루브박스 다크',
-  'github-dark': '깔끔한 GitHub 개발자 다크',
-  'oled-dark': '완전한 리얼 블랙(#000000) OLED 다크',
-  'oled-white': '선명한 퓨어 화이트(#FFFFFF) 하이컨트라스트',
-  'tokyo-night': '네온 인디고·시안 도쿄 나이트',
-  'tokyo-light': '산뜻한 데이라이트 도쿄 라이트',
-  'nord-dark': '차분한 북유럽 프로스트 노르드 다크',
-  'nord-light': '깨끗한 스노우 스톰 노르드 라이트',
-  'rose-pine-dark': '우아한 로즈·골드·파인 다크',
-  'rose-pine-light': '따뜻한 로즈 파인 던(Dawn) 라이트',
-  dark: '웜 차콜 & 코퍼 샌드 클래식 다크',
-  light: '아카이벌 페이퍼 클래식 라이트',
-  green: '클래식 P1 포스포 그린 CRT',
-  amber: '클래식 P3 앰버 포스포 CRT',
+  'catppuccin-mocha': '모카 다크',
+  'catppuccin-latte': '라떼 라이트',
+  'gruvbox-dark': '그루브박스 다크',
+  'github-dark': 'GitHub 다크',
+  'oled-dark': '리얼 블랙 다크',
+  'oled-white': '화이트 하이컨트라스트',
+  'tokyo-night': '도쿄 나이트',
+  'tokyo-light': '도쿄 라이트',
+  'nord-dark': '노르드 다크',
+  'nord-light': '노르드 라이트',
+  'rose-pine-dark': '로즈 파인 다크',
+  'rose-pine-light': '로즈 파인 라이트',
+  dark: '클래식 다크',
+  light: '클래식 라이트',
+  green: '그린 CRT',
+  amber: '앰버 CRT',
 };
 
 interface ThemeSeed {

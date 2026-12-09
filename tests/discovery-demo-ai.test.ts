@@ -656,7 +656,7 @@ test('DemoIssueExplainer & seed fallback: returns mode="demo", handles unavailab
     assert.equal(mismatched.issue.checkedAt, '2026-11-28T05:00:00.000Z');
     assert.equal(mismatched.explanation.mode, 'demo');
     assert.equal(mismatched.explanation.availabilityState, 'unavailable');
-    assert.ok(mismatched.explanation.unavailableReason?.includes('불일치'));
+    assert.ok(mismatched.explanation.unavailableReason?.includes('갱신되어'));
     assert.ok(mismatched.issue.title.includes('갱신됨'));
   } finally {
     db.close();
@@ -711,16 +711,16 @@ test('OssDiscoveryScreen: renders two tabs, opens issue detail with demo AI badg
 
     await delay(80);
     await instance.waitUntilRenderFlush();
-    assert.ok(frame.includes('기여 이슈 탐색 + 데모 AI 설명'));
-    assert.ok(frame.includes('공개 인기 저장소'));
+    assert.ok(frame.includes('기여 이슈 탐색'));
+    assert.ok(frame.includes('인기 저장소'));
     assert.ok(frame.includes('hanbit-oss/term-lint#14'));
 
     // Open first issue detail with Enter
     stdin.write('\r');
     await delay(80);
     await instance.waitUntilRenderFlush();
-    assert.ok(frame.includes('mode: demo'));
-    assert.ok(frame.includes('데모 응답'));
+    assert.ok(frame.includes('이슈 요약'));
+    assert.ok(frame.includes('확인된 정보'));
 
     // Esc back to list, then '2' to switch to Popular Repos tab
     stdin.write('\x1b');

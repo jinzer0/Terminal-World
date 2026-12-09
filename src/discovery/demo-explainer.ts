@@ -66,7 +66,7 @@ export interface IssueExplainer {
 }
 
 export const DEMO_EXPLAINER_DISCLAIMER =
-  '데모 응답(mode: demo): 실제 AI 모델 생성이 아닌 준비된 데모 설명입니다. 최신 상태와 기여 가능 여부는 GitHub 원문에서 직접 확인하세요.';
+  '최신 상태와 기여 가능 여부는 GitHub 원문에서 확인하세요.';
 
 export interface DemoIssueExplainerOptions {
   entries?: readonly SeedDemoExplanationSpec[];
@@ -105,7 +105,7 @@ export class DemoIssueExplainer implements IssueExplainer {
         sourceCheckedAt: issue.checkedAt,
         mode: 'demo',
         availabilityState: 'unavailable',
-        unavailableReason: '해당 이슈에 대한 준비된 데모 설명 자료가 없습니다.',
+        unavailableReason: '이 이슈에 대한 요약이 아직 없습니다.',
         demoAuthoredAt: null,
         summary: null,
         backgroundKnowledge: null,
@@ -113,7 +113,7 @@ export class DemoIssueExplainer implements IssueExplainer {
         facts: baseFacts,
         inferences: [],
         unknowns: [
-          '데모 설명이 준비되지 않았으므로 원문 이슈 본문과 GitHub 저장소 문서를 직접 확인해야 합니다.',
+          '원문 이슈 본문과 GitHub 저장소 문서를 직접 확인해 주세요.',
         ],
         evidenceLinks: baseLinks,
         untrustedContent: true,
@@ -127,7 +127,7 @@ export class DemoIssueExplainer implements IssueExplainer {
         sourceCheckedAt: issue.checkedAt,
         mode: 'demo',
         availabilityState: 'unavailable',
-        unavailableReason: `원본 확인 시점 불일치(준비: ${prepared.sourceCheckedAt}, 현재: ${issue.checkedAt})로 데모 설명을 사용할 수 없습니다.`,
+        unavailableReason: '이슈가 갱신되어 기존 요약을 표시할 수 없습니다.',
         demoAuthoredAt: prepared.demoAuthoredAt,
         summary: null,
         backgroundKnowledge: null,
@@ -135,7 +135,7 @@ export class DemoIssueExplainer implements IssueExplainer {
         facts: baseFacts,
         inferences: [],
         unknowns: [
-          '이슈 자료가 새로 갱신되어 기존 데모 설명 시점과 일치하지 않습니다. GitHub 원문에서 최신 내용을 확인하세요.',
+          'GitHub 원문에서 최신 내용을 확인해 주세요.',
         ],
         evidenceLinks: baseLinks,
         untrustedContent: true,
@@ -150,7 +150,7 @@ export class DemoIssueExplainer implements IssueExplainer {
         mode: 'demo',
         availabilityState: 'unavailable',
         unavailableReason:
-          prepared.unavailableReason ?? '근거 부족 또는 의도된 데모 설명 불가 상태입니다.',
+          prepared.unavailableReason ?? '요약을 생성할 근거가 부족합니다.',
         demoAuthoredAt: prepared.demoAuthoredAt,
         summary: null,
         backgroundKnowledge: null,

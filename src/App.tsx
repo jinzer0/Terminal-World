@@ -100,10 +100,10 @@ function cycle(s: UIState, reverse: boolean): UIState {
 function reduce(s: UIState, event: Event): UIState {
   if (event.type === 'success') {
     const onboard = event.operation.kind === 'onboard';
-    return { ...s, committed: event.state, pending: false, failed: null, uncertain: false, edits: null, draft: '', nickname: '', focus: 'content', route: onboard ? 2 : s.route, nav: onboard ? 2 : s.nav, action: 0, scroll: event.operation.kind === 'message' ? Number.MAX_SAFE_INTEGER : s.scroll, notice: '로컬 저장 완료 · 원격 전달 없음' };
+    return { ...s, committed: event.state, pending: false, failed: null, uncertain: false, edits: null, draft: '', nickname: '', focus: 'content', route: onboard ? 2 : s.route, nav: onboard ? 2 : s.nav, action: 0, scroll: event.operation.kind === 'message' ? Number.MAX_SAFE_INTEGER : s.scroll, notice: '저장 완료' };
   }
   if (event.type === 'failure') return { ...s, pending: false, uncertain: event.uncertain, notice: `${event.message} · 동일 작업: 저장/전송 버튼으로 재시도` };
-  if (event.type === 'begin') return { ...s, pending: true, failed: event.operation, request: null, notice: '로컬 저장 중 · 초안 보존 중' };
+  if (event.type === 'begin') return { ...s, pending: true, failed: event.operation, request: null, notice: '저장 중…' };
   if (event.type === 'notice') return { ...s, notice: event.message, request: null };
   if (event.type === 'clamp') return s.scroll > event.max ? { ...s, scroll: event.max } : s;
   if (event.type === 'key' && (event.action.kind === 'quit' || event.action.kind === 'escape' && !s.committed)) return { ...s, request: 'quit', notice: dirty(s) ? '미저장 초안은 저장되지 않아요. 종료 중…' : '종료 중…' };
@@ -111,7 +111,7 @@ function reduce(s: UIState, event: Event): UIState {
   if (s.uncertain) {
     if (event.type === 'key' && event.action.kind === 'save' && isComposer(s)) return { ...s, notice: '전송은 Enter를 사용하세요. Ctrl+S는 전송하지 않아요.' };
     const retry = event.type === 'activate' && event.index === 0 || event.type === 'key' && (event.action.kind === 'save' || event.action.kind === 'submit');
-    return retry ? { ...s, request: 'save' } : { ...s, notice: '저장 결과 불확실 · 동일 candidate/UUID 재시도만 가능해요. Enter로 확인 · Ctrl+C 종료' };
+    return retry ? { ...s, request: 'save' } : { ...s, notice: '저장 결과를 확인할 수 없어요. Enter로 재시도 · Ctrl+C 종료' };
   }
   if (event.type === 'focus') return focus(s, event.focus);
   if (event.type === 'navigate') return navigate(s, event.index, event.open);
@@ -246,16 +246,15 @@ export function App({ initial, commit, requestShutdown, isStopping }: AppProps) 
   if (!state.committed) {
     if (columns < 80 || rows < 24) return <Box width={columns} height={rows} flexDirection="column"><Text color={PALETTE.error}>80×24 이상으로 늘려 주세요</Text><Text>{columns}×{rows} · Ctrl+C 종료 · 작성 중인 내용은 유지돼요</Text></Box>;
     return <Box width={columns} height={rows} flexDirection="column" backgroundColor={PALETTE.background}>
-      <Text color={PALETTE.text} bold>TERMINAL WORLD · 처음 입장</Text>
-      <Text color={PALETTE.muted}>로컬 프로토타입 · 원격 전달 없음 · 권장 100×30</Text>
+      <Text color={PALETTE.text} bold>TERMINAL WORLD</Text>
       <Text color={PALETTE.text}>닉네임 (1–16글자 / 24셀, 저장 후 변경 불가)</Text>
       <TextInput cursor={cursor} value={state.nickname} focused={state.focus === 'onboard:nickname'} disabled={disabled} width={Math.min(40, columns)} onFocus={() => dispatch({ type: 'focus', focus: 'onboard:nickname' })} />
       <Box><Action width={22} label="저장 후 입장 / 재시도" focused={state.focus === 'onboard:save'} disabled={disabled} onClick={() => dispatch({ type: 'activate', index: 0 })} /><Action width={12} label="취소 / 종료" focused={state.focus === 'onboard:cancel'} disabled={false} onClick={() => dispatch({ type: 'key', action: { kind: 'quit' } })} /></Box>
       <Text color={PALETTE.error} wrap="truncate-end">{state.notice}</Text>
-      <Text color={PALETTE.muted}>포커스: {state.focus} · Tab/Shift+Tab 이동 · Enter 입장 · Esc/Ctrl+C 종료</Text>
+      <Text color={PALETTE.muted}>Tab/Shift+Tab 이동 · Enter 입장 · Esc/Ctrl+C 종료</Text>
     </Box>;
   }
-  const items = [{ id: 'space:lobby', label: '로비' }, { id: 'space:rooftop', label: 'RoofTop' }, { id: 'terminal:local', label: '내 터미널' }, ...EXAMPLE_USERS.map(user => ({ id: user.terminalId, label: `${user.nickname} · 예시` }))];
+  const items = [{ id: 'space:lobby', label: '로비' }, { id: 'space:rooftop', label: 'RoofTop' }, { id: 'terminal:local', label: '내 터미널' }, ...EXAMPLE_USERS.map(user => ({ id: user.terminalId, label: user.nickname }))];
   const lines = layoutRef.current(state.committed, state.route, state.edits, width);
   const props: ViewProps = { state: state.committed, lines, width, height, scroll: state.scroll, focus: state.focus, action: state.action, disabled, draft: state.draft, cursor, edits: state.edits, notice: state.notice, onFocus: focus => dispatch({ type: 'focus', focus }), onAction: index => dispatch({ type: 'activate', index }), onVisit: index => dispatch({ type: 'navigate', index, open: true }), onChoose: (field, value) => dispatch({ type: 'choose', field, value }) };
   const help = state.edits ? 'Tab 필드 · ↑↓ 선택 · Ctrl+S 저장 · Esc 취소' : isComposer(state) ? 'Enter 전송 · Tab 전송/취소 · Esc 취소' : state.focus === 'sidebar' ? '↑↓ 선택 · Enter 열기 · Tab 본문 · Esc 로비 · Ctrl+C 종료' : '↑↓ 행동 · Enter 실행 · PgUp/Dn 스크롤 · Home/End · Tab 목록 · Esc 로비';

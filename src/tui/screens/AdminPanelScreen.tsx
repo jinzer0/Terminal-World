@@ -68,6 +68,12 @@ const ADMIN_TABS: readonly TabBarItem[] = [
 const REVIEW_FIELDS: readonly ReviewFocus[] = ['outcome', 'reason', 'submit'];
 const DIRECT_FIELDS: readonly DirectFocus[] = ['kind', 'targetId', 'reason', 'submit'];
 const TARGET_KINDS: readonly ReportTargetKind[] = ['post', 'comment', 'guestbook', 'chat'];
+const TARGET_KIND_LABELS: Record<ReportTargetKind, string> = {
+  post: '게시글',
+  comment: '댓글',
+  guestbook: '방명록',
+  chat: '채팅',
+};
 const CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]/gu;
 
 function resolveTokens(theme?: ThemePalette | TuiThemeId, provided?: SemanticTokens): SemanticTokens {
@@ -573,7 +579,7 @@ export function AdminPanelScreen({
             <ActionButton
               tokens={t}
               shortcut={reviewOutcome === 'deleted' ? GLYPHS.selected : GLYPHS.unselected}
-              label="삭제 (deleted)"
+              label="삭제"
               active={reviewFocus === 'outcome' && reviewOutcome === 'deleted'}
               tone="danger"
               onClick={() => {
@@ -584,7 +590,7 @@ export function AdminPanelScreen({
             <ActionButton
               tokens={t}
               shortcut={reviewOutcome === 'no_action' ? GLYPHS.selected : GLYPHS.unselected}
-              label="조치 없음 (no_action)"
+              label="조치 없음"
               active={reviewFocus === 'outcome' && reviewOutcome === 'no_action'}
               tone={reviewOutcome === 'no_action' ? 'accent' : 'default'}
               onClick={() => {
@@ -770,7 +776,7 @@ export function AdminPanelScreen({
                       key={k}
                       tokens={t}
                       shortcut={chosen ? GLYPHS.selected : GLYPHS.unselected}
-                      label={k}
+                      label={TARGET_KIND_LABELS[k]}
                       active={directFocus === 'kind' && chosen}
                       tone={chosen ? 'accent' : 'default'}
                       onClick={() => {

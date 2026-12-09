@@ -25,20 +25,18 @@ export function Shell({ items, cursor, activeId, focus, onNavigate, onContentFoc
     <Text color={PALETTE.error}>80×24 이상으로 늘려 주세요</Text>
     <Text>{columns}×{rows} · Ctrl+C 종료 · 작성 중인 내용은 유지돼요</Text>
   </Box>;
-  const height = rows - 4;
+  const height = rows - 3;
   return <Box flexDirection="column" width={columns} height={rows} backgroundColor={PALETTE.background}>
     <Text color={PALETTE.text} bold> TERMINAL WORLD / {title}</Text>
-    <Text color={PALETTE.muted}> 로컬 프로토타입 · 원격 전달 없음</Text>
     <Box height={height} flexShrink={0}>
       <Box width={24} height={height} borderStyle="round" borderColor={focus === 'sidebar' ? PALETTE.accent : PALETTE.border} paddingX={1} flexDirection="column">
         <PointerBox width={20} height={height - 2} enabled={!disabled} onWheel={direction => onNavigate(Math.max(0, Math.min(items.length - 1, cursor + direction)), false)}>
-          <Text color={PALETTE.muted}>공간과 예시 사용자</Text>
+          <Text color={PALETTE.muted}>공간</Text>
           {items.map((item, index) => <PointerBox key={item.id} width={20} height={1} enabled={!disabled} onClick={() => onNavigate(index, true)}>
             <Text color={index === cursor ? PALETTE.accent : PALETTE.text} backgroundColor={index === cursor ? PALETTE.selected : undefined}>
               {index === cursor ? '› ' : '  '}{item.label}{activeId === item.id ? ' *' : ''}
             </Text>
           </PointerBox>)}
-          <Box marginTop={1}><Text color={PALETTE.muted} wrap="wrap">예시 사용자 · 실제 접속 아님</Text></Box>
         </PointerBox>
       </Box>
       <Box width={1} />
@@ -51,7 +49,7 @@ export function Shell({ items, cursor, activeId, focus, onNavigate, onContentFoc
         </PointerBox>
       </Box>
     </Box>
-    <Text color={PALETTE.muted} wrap="truncate-end"> 포커스: {focus} · {help}</Text>
+    <Text color={PALETTE.muted} wrap="truncate-end"> {help}</Text>
     <Text color={PALETTE.text} wrap="truncate-end"> {status}</Text>
   </Box>;
 }
