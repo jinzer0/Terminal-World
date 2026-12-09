@@ -42,16 +42,17 @@ function cleanHtmlArtifacts(line: string): string {
   return out;
 }
 
-export function parseInlineSpans(raw: string): InlineSpan[] {
+export function parseInlineSpans(raw: string, depth = 0): InlineSpan[] {
   const safe = sanitizeDisplayText(cleanHtmlArtifacts(raw));
   if (!safe) return [];
 
   const spans: InlineSpan[] = [];
   let lastIndex = 0;
-  INLINE_PATTERN.lastIndex = 0;
+  // Fresh per-call RegExp instance so recursive calls never clobber outer lastIndex (prevents OOM infinite loop)
+  const pattern = new RegExp(INLINE_PATTERN.source, 'g');
   let match: RegExpExecArray | null;
 
-  while ((match = INLINE_PATTERN.exec(safe)) !== null) {
+  while ((match = pattern.exec(safe)) !== null) {
     if (match.index > lastIndex) {
       spans.push({ kind: 'text', text: safe.slice(lastIndex, match.index) });
     }
@@ -62,8 +63,8 @@ export function parseInlineSpans(raw: string): InlineSpan[] {
       const label = match[3].trim();
       const url = match[4].trim();
       // For nested badge links like [![CI](img)](url), keep just the label
-      if (label.startsWith('![') || label.startsWith('[IMG:')) {
-        spans.push(...parseInlineSpans(label));
+      if (depth < 4 && (label.startsWith('![') || label.startsWith('[IMG:'))) {
+        spans.push(...parseInlineSpans(label, depth + 1));
       } else {
         spans.push({ kind: 'link', text: label || url });
       }
@@ -76,7 +77,7 @@ export function parseInlineSpans(raw: string): InlineSpan[] {
     } else if (match[9] !== undefined) {
       spans.push({ kind: 'italic', text: match[9] });
     }
-    lastIndex = INLINE_PATTERN.lastIndex;
+    lastIndex = pattern.lastIndex;
   }
 
   if (lastIndex < safe.length) {
