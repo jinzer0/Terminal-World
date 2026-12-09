@@ -629,3 +629,122 @@ test('InMemory MCP tool schemas include helpful descriptions for Codex tool call
     rmSync(tempDir, { recursive: true, force: true });
   }
 });
+
+test('Review regressions: real piped stdin (isTTY undefined), profile --preview personalSpace, and OSS freshness warnings', async () => {
+  const tempDir = mkdtempSync(join(tmpdir(), 'tw-review-reg-'));
+  const clock = new FakeClock('2026-12-09T07:15:00.000Z');
+  const credsPath = join(tempDir, 'creds.json');
+
+  const server = await startWorldServer({
+    dataDir: join(tempDir, 'data'),
+    clock,
+    enableSsh: false,
+    enableBridge: true,
+    bridgePort: 0,
+    enableMcpHttp: false,
+    enableScheduler: false,
+    discovery: {
+      listPopularRepos: () => ({
+        items: [{ fullName: 'cached/repo', starsCount: 1500, language: 'TypeScript', description: 'Cached repo' }],
+        checkedAt: '2026-12-08T12:00:00.000Z',
+        dataOrigin: 'seed_snapshot',
+        stale: true,
+        latestUnconfirmed: true,
+        fallbackErrorCode: 'RATE_LIMITED',
+        scopeNote: '공개 인기 저장소 (캐시)',
+      }),
+      searchContributionIssues: () => ({
+        items: [{ id: 'cached/repo#11', title: 'Stale cached issue', repo: { language: 'Rust' } }],
+        checkedAt: '2026-12-08T12:00:00.000Z',
+        dataOrigin: 'live_github',
+        stale: true,
+        latestUnconfirmed: true,
+        fallbackErrorCode: 'EXTERNAL_UNAVAILABLE',
+        selectionPolicyNote: '중소규모 우선',
+      }),
+      getIssueDetail: id => ({ id }),
+      explainIssue: id => ({ issueId: id, mode: 'demo' }),
+      searchPullRequests: () => ({
+        items: [{ id: 'cached/repo#22', sourceState: 'open', title: 'Cached PR', authorLogin: 'bob' }],
+        checkedAt: '2026-12-08T12:00:00.000Z',
+        dataOrigin: 'seed_snapshot',
+        stale: true,
+        latestUnconfirmed: true,
+        fallbackErrorCode: 'RATE_LIMITED',
+        scopeNote: '공개 GitHub Pull Requests (캐시)',
+      }),
+    },
+  });
+
+  try {
+    const baseUrl = server.bridge!.baseUrl;
+    server.authService.signup({ loginId: 'reguser', nickname: '리뷰유저', password: 'Password123!' });
+    assert.equal(
+      await runCli(
+        ['--server', baseUrl, '--credentials', credsPath, 'auth', 'login', '--login-id', 'reguser', '--password-fd', '3'],
+        { stdout: createBufferWriter().writer, readFd: () => 'Password123!\n' },
+      ),
+      0,
+    );
+
+    // 1. Real piped stdin stream where isTTY is undefined (no readStdinText override)
+    const pipedStdin = new PassThrough();
+    assert.equal((pipedStdin as { isTTY?: boolean }).isTTY, undefined);
+    pipedStdin.end('실제 파이프 stdin(isTTY=undefined) 본문입니다.\n');
+
+    const postOut = createBufferWriter();
+    const postCode = await runCli(
+      ['--server', baseUrl, '--credentials', credsPath, 'board', 'post', 'create', 'free', '--title', '파이프 회귀 테스트'],
+      { stdout: postOut.writer, stdin: pipedStdin },
+    );
+    assert.equal(postCode, 0);
+    assert.ok(postOut.read().includes('게시글 작성 완료:'));
+
+    // 2. Profile --preview renders personalSpace.colorTheme, personalSpace.asciiArt, and changedFields
+    const previewOut = createBufferWriter();
+    const previewCode = await runCli(
+      [
+        '--server',
+        baseUrl,
+        '--credentials',
+        credsPath,
+        'profile',
+        'edit',
+        '--theme',
+        'amber',
+        '--ascii',
+        ' /\\_/\\\n( o.o )',
+        '--preview',
+      ],
+      { stdout: previewOut.writer },
+    );
+    assert.equal(previewCode, 0);
+    assert.ok(previewOut.read().includes('[미리보기 - 미저장] @리뷰유저 (테마: amber)'));
+    assert.ok(previewOut.read().includes('( o.o )'));
+    assert.ok(previewOut.read().includes('변경 예정:'));
+
+    // 3. OSS popular / issues / prs human output preserves dataOrigin, checkedAt, and latestUnconfirmed warnings
+    const popularOut = createBufferWriter();
+    assert.equal(await runCli(['--server', baseUrl, 'oss', 'popular'], { stdout: popularOut.writer }), 0);
+    assert.ok(popularOut.read().includes('seed_snapshot'));
+    assert.ok(popularOut.read().includes('2026-12-08T12:00:00.000Z'));
+    assert.ok(popularOut.read().includes('현재 상태 미확인'));
+    assert.ok(popularOut.read().includes('RATE_LIMITED'));
+
+    const issuesOut = createBufferWriter();
+    assert.equal(await runCli(['--server', baseUrl, 'oss', 'issues'], { stdout: issuesOut.writer }), 0);
+    assert.ok(issuesOut.read().includes('live_github'));
+    assert.ok(issuesOut.read().includes('2026-12-08T12:00:00.000Z'));
+    assert.ok(issuesOut.read().includes('현재 상태 미확인'));
+    assert.ok(issuesOut.read().includes('(Rust)'));
+
+    const prsOut = createBufferWriter();
+    assert.equal(await runCli(['--server', baseUrl, 'oss', 'prs'], { stdout: prsOut.writer }), 0);
+    assert.ok(prsOut.read().includes('seed_snapshot'));
+    assert.ok(prsOut.read().includes('2026-12-08T12:00:00.000Z'));
+    assert.ok(prsOut.read().includes('현재 상태 미확인'));
+  } finally {
+    await server.stop();
+    rmSync(tempDir, { recursive: true, force: true });
+  }
+});

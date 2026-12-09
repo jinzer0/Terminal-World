@@ -214,7 +214,7 @@ async function readTextOptOrFile(
     }
   }
   if (direct !== undefined) return direct;
-  if (required && ctx && (ctx.readStdinText || ctx.stdin.isTTY === false)) {
+  if (required && ctx && (ctx.readStdinText || ctx.stdin.isTTY !== true)) {
     const raw = ctx.readStdinText ? await ctx.readStdinText() : await readStreamToString(ctx.stdin);
     const normalized = raw.replace(/\r?\n$/, '');
     if (normalized.length > 0) {

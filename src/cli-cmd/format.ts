@@ -13,6 +13,49 @@ function truncate(text: string, maxLen: number): string {
   return `${single.slice(0, maxLen - 1)}…`;
 }
 
+function formatDataOriginLabel(origin: unknown): string {
+  if (origin === 'live_github') return 'GitHub 공개 조회 (live_github)';
+  if (origin === 'seed_snapshot') return '확인된 공개 자료 스냅샷 (seed_snapshot)';
+  return str(origin);
+}
+
+function formatOssFreshnessHeader(
+  data: Record<string, unknown>,
+  nested?: Record<string, unknown>,
+): string[] {
+  const lines: string[] = [];
+  const dataOrigin = data.dataOrigin ?? nested?.dataOrigin;
+  const checkedAt = data.checkedAt ?? nested?.checkedAt;
+  const stale = data.stale === true || nested?.stale === true;
+  const latestUnconfirmed = data.latestUnconfirmed === true || dataOrigin === 'seed_snapshot';
+  const fallbackErrorCode = data.fallbackErrorCode;
+  const statusNotice = typeof data.statusNotice === 'string' && data.statusNotice.trim() ? data.statusNotice.trim() : null;
+  const scopeNote = typeof data.scopeNote === 'string' && data.scopeNote.trim()
+    ? data.scopeNote.trim()
+    : (typeof data.selectionPolicyNote === 'string' && data.selectionPolicyNote.trim() ? data.selectionPolicyNote.trim() : null);
+
+  const metaParts: string[] = [];
+  if (dataOrigin) metaParts.push(`출처: ${formatDataOriginLabel(dataOrigin)}`);
+  if (checkedAt) metaParts.push(`확인 시점: ${str(checkedAt)}`);
+  if (metaParts.length > 0) {
+    lines.push(`[${metaParts.join(' · ')}]`);
+  }
+  if (scopeNote) {
+    lines.push(`범위: ${scopeNote}`);
+  }
+  if (stale || latestUnconfirmed) {
+    const reasonParts: string[] = [];
+    if (stale) reasonParts.push('캐시/이전 자료');
+    if (fallbackErrorCode) reasonParts.push(`fallback=${str(fallbackErrorCode)}`);
+    const suffix = reasonParts.length > 0 ? ` (${reasonParts.join(', ')})` : '';
+    lines.push(`⚠ 현재 상태 미확인${suffix}`);
+  }
+  if (statusNotice) {
+    lines.push(`안내: ${statusNotice}`);
+  }
+  return lines;
+}
+
 export function formatHumanOutput(resource: string, action: string, data: unknown): string {
   if (data === null || data === undefined) {
     return `[${resource} ${action}] 완료\n`;
@@ -165,15 +208,26 @@ export function formatHumanOutput(resource: string, action: string, data: unknow
   if (resource === 'profile') {
     if (action === 'get' || action === 'edit' || action === 'preview') {
       const profile = isRecord(data.profile) ? data.profile : data;
+      const personalSpace = isRecord(data.personalSpace) ? data.personalSpace : null;
+      const nickname = str(profile.nickname ?? personalSpace?.nickname ?? data.nickname);
+      const colorTheme = str(personalSpace?.colorTheme ?? profile.colorTheme, '-');
+      const asciiArt = typeof personalSpace?.asciiArt === 'string'
+        ? personalSpace.asciiArt
+        : (typeof profile.asciiArt === 'string' ? profile.asciiArt : '');
       const stack = Array.isArray(profile.technologyStack) ? profile.technologyStack.join(', ') : '';
       const prefix = action === 'preview' ? '[미리보기 - 미저장] ' : '';
-      return [
-        `${prefix}@${str(profile.nickname)} (테마: ${str(profile.colorTheme)})`,
+      const lines = [
+        `${prefix}@${nickname} (테마: ${colorTheme})`,
         `상태: ${str(profile.currentStatus, '-')}`,
         `소개: ${str(profile.introduction, '-')}`,
         `스택: ${stack || '-'}`,
         `링크: ${str(profile.projectUrl, '-')}`,
-      ].join('\n') + '\n';
+      ];
+      if (action === 'preview' && Array.isArray(data.changedFields) && data.changedFields.length > 0) {
+        lines.push(`변경 예정: ${data.changedFields.map(f => str(f)).join(', ')}`);
+      }
+      lines.push(asciiArt ? `ASCII 아트:\n${asciiArt}` : 'ASCII 아트: (없음)');
+      return `${lines.join('\n')}\n`;
     }
   }
 
@@ -220,31 +274,78 @@ export function formatHumanOutput(resource: string, action: string, data: unknow
   // --- OSS ---
   if (resource === 'oss') {
     if (action === 'popular' && Array.isArray(data.items)) {
-      if (data.items.length === 0) return '조회된 인기 저장소가 없습니다.\n';
-      return data.items
-        .map(r => (isRecord(r) ? `- ${str(r.fullName)} ★${str(r.starsCount)} [${str(r.language, '-')}] ${truncate(str(r.description), 70)}` : String(r)))
-        .join('\n') + '\n';
+      const header = formatOssFreshnessHeader(data);
+      const body = data.items.length === 0
+        ? ['조회된 인기 저장소가 없습니다.']
+        : data.items.map(r => (
+          isRecord(r)
+            ? `- ${str(r.fullName)} ★${str(r.starsCount)} [${str(r.language, '-')}] ${truncate(str(r.description), 70)}`
+            : String(r)
+        ));
+      return `${[...header, ...body].join('\n')}\n`;
     }
     if (action === 'issues' && Array.isArray(data.items)) {
-      if (data.items.length === 0) return '조회된 오픈소스 이슈가 없습니다.\n';
-      return data.items
-        .map(i => (isRecord(i) ? `- [${str(i.id)}] ${str(i.title)} (${str(i.language, '-')})` : String(i)))
-        .join('\n') + '\n';
+      const header = formatOssFreshnessHeader(data);
+      const body = data.items.length === 0
+        ? ['조회된 오픈소스 이슈가 없습니다.']
+        : data.items.map(i => {
+          if (!isRecord(i)) return String(i);
+          const repo = isRecord(i.repo) ? i.repo : null;
+          const lang = str(i.language ?? repo?.language, '-');
+          return `- [${str(i.id)}] ${str(i.title)} (${lang})`;
+        });
+      return `${[...header, ...body].join('\n')}\n`;
+    }
+    if (action === 'issue get' && isRecord(data.issue)) {
+      const issue = data.issue;
+      const header = formatOssFreshnessHeader(data, issue);
+      return [
+        ...header,
+        `[이슈 ${str(issue.id)}] ${str(issue.title)} (${str(issue.sourceState)})`,
+        `URL: ${str(issue.sourceUrl)}`,
+        '---',
+        str(issue.bodyMarkdown ?? issue.bodyExcerpt ?? ''),
+      ].join('\n') + '\n';
+    }
+    if (action === 'issue explain' && isRecord(data.explanation)) {
+      const issue = isRecord(data.issue) ? data.issue : undefined;
+      const exp = data.explanation;
+      const header = formatOssFreshnessHeader(data, issue);
+      return [
+        ...header,
+        `[데모 AI 설명 · mode=${str(exp.mode, 'demo')} · 상태=${str(exp.availabilityState)}]`,
+        `이슈: ${str(exp.issueId ?? issue?.id)} · 작성 시점: ${str(exp.demoAuthoredAt, '-')} · 원문 확인: ${str(exp.sourceCheckedAt, '-')}`,
+        '---',
+        str(exp.summary ?? exp.unavailableReason ?? ''),
+      ].join('\n') + '\n';
     }
     if (action === 'readme' && isRecord(data.readme)) {
       const r = data.readme;
+      const header = formatOssFreshnessHeader(data, r);
       const stale = data.stale ? ' [캐시]' : '';
-      return `# ${str(r.repoFullName)} README${stale} (checkedAt: ${str(r.checkedAt)})\n---\n${str(r.contentMarkdown)}\n`;
+      return [
+        ...header,
+        `# ${str(r.repoFullName)} README${stale} (checkedAt: ${str(r.checkedAt)})`,
+        '---',
+        str(r.contentMarkdown),
+      ].join('\n') + '\n';
     }
     if (action === 'prs' && Array.isArray(data.items)) {
-      if (data.items.length === 0) return '조회된 Pull Request가 없습니다.\n';
-      return data.items
-        .map(pr => (isRecord(pr) ? `- [${str(pr.id)}] (${str(pr.sourceState)}) ${str(pr.title)} · @${str(pr.authorLogin, '-')}` : String(pr)))
-        .join('\n') + '\n';
+      const header = formatOssFreshnessHeader(data);
+      const body = data.items.length === 0
+        ? ['조회된 Pull Request가 없습니다.']
+        : data.items.map(pr => (
+          isRecord(pr)
+            ? `- [${str(pr.id)}] (${str(pr.sourceState)}) ${str(pr.title)} · @${str(pr.authorLogin, '-')}`
+            : String(pr)
+        ));
+      return `${[...header, ...body].join('\n')}\n`;
     }
     if (action === 'pr get' && isRecord(data.pullRequest)) {
       const pr = data.pullRequest;
+      const header = formatOssFreshnessHeader(data, pr);
       return [
+        ...header,
         `[PR ${str(pr.id)}] ${str(pr.title)} (${str(pr.sourceState)})`,
         `작성자: @${str(pr.authorLogin, '-')} · URL: ${str(pr.sourceUrl ?? pr.htmlUrl)}`,
         `브랜치: ${str(pr.headRef, '?')} -> ${str(pr.baseRef, '?')} · 변경: +${str(pr.additions, '0')}/-${str(pr.deletions, '0')} (${str(pr.changedFiles, '0')} files)`,
