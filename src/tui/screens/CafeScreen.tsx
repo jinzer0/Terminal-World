@@ -1153,7 +1153,6 @@ export function CafeScreen({
                 width={formInnerWidth}
                 tokens={tokens}
                 onFocus={() => setFormField('body')}
-                onSaveShortcut={submitPostForm}
               />
             </Box>
             <Box marginTop={1} flexDirection="row" gap={1} overflow="hidden">
@@ -1196,7 +1195,6 @@ export function CafeScreen({
               visibleLines={Math.max(4, height - 8 - (hasBanner ? 1 : 0))}
               width={formInnerWidth}
               tokens={tokens}
-              onSaveShortcut={submitCommentForm}
             />
             <Box marginTop={1} flexDirection="row" gap={1} overflow="hidden">
               <PillButton

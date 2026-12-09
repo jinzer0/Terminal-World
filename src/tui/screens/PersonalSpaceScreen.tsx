@@ -659,7 +659,6 @@ export function PersonalSpaceScreen({
                 width={editorWidth}
                 tokens={tokens}
                 onFocus={() => setEditFieldIdx(tabFields.indexOf('intro'))}
-                onSaveShortcut={handleSaveProfile}
               />
 
               <InlineLineInput
@@ -708,7 +707,6 @@ export function PersonalSpaceScreen({
                 width={editorWidth}
                 tokens={tokens}
                 onFocus={() => setEditFieldIdx(tabFields.indexOf('ascii'))}
-                onSaveShortcut={handleSaveProfile}
               />
 
               <Box flexDirection="column" marginTop={1} overflow="hidden">
@@ -980,7 +978,6 @@ export function PersonalSpaceScreen({
             visibleLines={isCompact ? 3 : 4}
             width={Math.min(72, innerWidth)}
             tokens={tokens}
-            onSaveShortcut={handleSubmitGuestbook}
             onEscape={() => {
               setSubView('browse');
               setEditingEntryId(null);

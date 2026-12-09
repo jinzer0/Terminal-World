@@ -1253,7 +1253,6 @@ export function RecruitmentScreen({
                       width={wizardWidth}
                       tokens={tokens}
                       onFocus={() => focusField('body')}
-                      onSaveShortcut={submitCreateForm}
                     />
                   </>
                 )}

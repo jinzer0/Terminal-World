@@ -407,6 +407,20 @@ export class FocusService {
     }));
   }
 
+  /**
+   * Returns the count of currently running focus sessions for active members.
+   */
+  getActiveFocusCount(): number {
+    const row = this.worldDb.db.prepare(`
+      SELECT COUNT(*) AS cnt
+      FROM focus_sessions fs
+      JOIN members m ON m.id = fs.member_id
+      WHERE fs.ended_at IS NULL
+        AND m.state = 'active'
+    `).get() as { cnt: number | bigint } | undefined;
+    return Number(row?.cnt ?? 0);
+  }
+
   private finalizeFocusRow(row: FocusSessionRow, endIso: string): FocusSessionRecord {
     const startMs = new Date(row.started_at).getTime();
     const rawEndMs = new Date(endIso).getTime();

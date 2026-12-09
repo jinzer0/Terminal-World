@@ -652,7 +652,6 @@ export function LobbyScreen({
                 width={formInnerWidth}
                 tokens={tokens}
                 onFocus={() => setFormField('body')}
-                onSaveShortcut={saveNoticeForm}
               />
             </Box>
             <Box marginTop={1} flexDirection="row" gap={1} overflow="hidden">

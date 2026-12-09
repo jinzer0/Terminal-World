@@ -1111,7 +1111,7 @@ export function WorldApp({
     void focusTick;
     if (!focusService) return activeFocusSummary ? 1 : 0;
     try {
-      return focusService.getDailyRanking().length;
+      return focusService.getActiveFocusCount();
     } catch {
       return activeFocusSummary ? 1 : 0;
     }

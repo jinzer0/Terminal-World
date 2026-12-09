@@ -637,7 +637,6 @@ export function AdminPanelScreen({
               placeholder="신고 검토 결과 및 사유를 입력하세요"
               tokens={t}
               onFocus={() => setReviewFocus('reason')}
-              onSaveShortcut={submitReviewForm}
             />
           </Box>
           <Box marginTop={isCompact ? 1 : 0} flexDirection="row">
@@ -842,7 +841,6 @@ export function AdminPanelScreen({
                   placeholder="삭제 사유를 입력하세요 (삭제 본문은 저장되지 않습니다)"
                   tokens={t}
                   onFocus={() => setDirectFocus('reason')}
-                  onSaveShortcut={submitDirectDeleteForm}
                 />
               </Box>
               <Box marginTop={isCompact ? 1 : 0} flexDirection="row">
