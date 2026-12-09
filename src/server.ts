@@ -207,6 +207,17 @@ export class WorldServer {
         }),
       getIssueDetail: issueId => this.discoveryService.getIssueDetail(issueId),
       explainIssue: issueId => this.discoveryService.explainIssue(issueId),
+      getRepoReadme: repoFullName => this.discoveryService.getRepoReadme(repoFullName),
+      searchPullRequests: filter =>
+        this.discoveryService.searchPullRequests({
+          repoFullName: filter?.repoFullName,
+          language: filter?.language,
+          topic: filter?.topic,
+          query: filter?.q,
+          state: filter?.state,
+          limit: filter?.limit,
+        }),
+      getPullRequestDetail: prId => this.discoveryService.getPullRequestDetail(prId),
     };
 
     const baseServices: WorldServerServices = {

@@ -96,6 +96,16 @@ export interface DiscoveryHooks {
   }): Promise<unknown> | unknown;
   getIssueDetail(issueId: string): Promise<unknown> | unknown;
   explainIssue(issueId: string): Promise<unknown> | unknown;
+  getRepoReadme?(repoFullName: string): Promise<unknown> | unknown;
+  searchPullRequests?(filter?: {
+    repoFullName?: string;
+    language?: string;
+    topic?: string;
+    q?: string;
+    state?: 'open' | 'closed' | 'all';
+    limit?: number;
+  }): Promise<unknown> | unknown;
+  getPullRequestDetail?(prId: string): Promise<unknown> | unknown;
 }
 
 export interface HttpBridgeOptions {
@@ -1190,6 +1200,55 @@ export async function startHttpBridgeServer(options: HttpBridgeOptions): Promise
         throw new ServiceError('INVALID_INPUT', '이슈 ID(?id=owner/repo#number)를 지정해 주세요.', 'id');
       }
       const result = await discovery.explainIssue(issueId);
+      sendOk(res, result, { checkedAt });
+      return;
+    }
+
+    if (method === 'GET' && pathname === '/oss/readme') {
+      const discovery = requireHook(options.discovery, 'Discovery');
+      if (!discovery.getRepoReadme) {
+        throw new ServiceError('EXTERNAL_UNAVAILABLE', 'README 조회 모듈이 연결되지 않았어요.');
+      }
+      const repo = url.searchParams.get('repo') ?? url.searchParams.get('repoFullName');
+      if (!repo) {
+        throw new ServiceError('INVALID_INPUT', '저장소 이름(?repo=owner/name)을 지정해 주세요.', 'repo');
+      }
+      const result = await discovery.getRepoReadme(repo);
+      sendOk(res, result, { checkedAt });
+      return;
+    }
+
+    if (method === 'GET' && pathname === '/oss/prs') {
+      const discovery = requireHook(options.discovery, 'Discovery');
+      if (!discovery.searchPullRequests) {
+        throw new ServiceError('EXTERNAL_UNAVAILABLE', 'Pull Request 탐색 모듈이 연결되지 않았어요.');
+      }
+      const rawState = url.searchParams.get('state') ?? undefined;
+      if (rawState !== undefined && rawState !== 'open' && rawState !== 'closed' && rawState !== 'all') {
+        throw new ServiceError('INVALID_INPUT', 'state는 open, closed, all 중 하나여야 해요.', 'state');
+      }
+      const result = await discovery.searchPullRequests({
+        repoFullName: url.searchParams.get('repo') ?? url.searchParams.get('repoFullName') ?? undefined,
+        language: url.searchParams.get('language') ?? url.searchParams.get('lang') ?? undefined,
+        topic: url.searchParams.get('topic') ?? undefined,
+        q: url.searchParams.get('q') ?? undefined,
+        state: rawState,
+        limit: parseOptionalLimit(url.searchParams.get('limit')),
+      });
+      sendOk(res, result, { checkedAt });
+      return;
+    }
+
+    if (method === 'GET' && pathname === '/oss/pr') {
+      const discovery = requireHook(options.discovery, 'Discovery');
+      if (!discovery.getPullRequestDetail) {
+        throw new ServiceError('EXTERNAL_UNAVAILABLE', 'Pull Request 상세 모듈이 연결되지 않았어요.');
+      }
+      const prId = url.searchParams.get('id');
+      if (!prId) {
+        throw new ServiceError('INVALID_INPUT', 'PR ID(?id=owner/repo#number)를 지정해 주세요.', 'id');
+      }
+      const result = await discovery.getPullRequestDetail(prId);
       sendOk(res, result, { checkedAt });
       return;
     }

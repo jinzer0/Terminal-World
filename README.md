@@ -67,12 +67,20 @@ node dist/cli.js serve --mcp-http --mcp-port 4311
 # 2) OpenSSH로 2.5D 아바타 맵 TUI 접속 (권장 120×30, 최소 80×24 목록 폴백)
 ssh -p 2222 localhost
 
-# 3) 업무 CLI (JSON 구조화 출력, 종료 코드 0/2/3/4/5/6)
-node dist/cli.js world spaces --json
-node dist/cli.js oss issues --lang TypeScript --json
+# 3) 업무 CLI (사람용 요약 출력 기본 / --json 구조화 출력 / 종료 코드 0/2/3/4/5/6)
+node dist/cli.js board --help
+node dist/cli.js world spaces
+node dist/cli.js oss issues --lang TypeScript
+node dist/cli.js oss readme owner/repo
+node dist/cli.js oss prs --lang TypeScript
+echo "본문 내용" | node dist/cli.js board post create free --title "첫 글"
 
 # 4) MCP 서버 (1차 기본 stdio 전송 — stdout은 JSON-RPC 전용)
 node dist/cli.js mcp --server http://127.0.0.1:4310
+
+# 5) Codex MCP 연결 설정 스니펫 생성 (Agent Skill: .agents/skills/terminal-world/SKILL.md)
+node dist/cli.js mcp config --format codex --server http://127.0.0.1:4310
+node dist/cli.js mcp config --format codex-toml --server http://127.0.0.1:4310
 ```
 
 ### 타입 체크 및 테스트

@@ -8,6 +8,7 @@ import { App } from './App.js';
 import { CLI_SUBCOMMANDS, runCli } from './cli-cmd/router.js';
 import { SystemClock } from './core/clock.js';
 import { RetentionService } from './core/retention-service.js';
+import { buildMcpHelpText, formatMcpConfig, type McpConfigFormat } from './mcp/config.js';
 import { startMcpStdioServer } from './mcp/stdio-server.js';
 import type { StateV1 } from './model.js';
 import { startWorldServer } from './server.js';
@@ -67,7 +68,14 @@ export async function runApplication(store: Store, options: RenderOptions = {}, 
 function findSubcommand(args: readonly string[]): string | null {
   for (let i = 0; i < args.length; i += 1) {
     const token = args[i]!;
-    if (token === '--server' || token === '--cursor' || token === '--limit' || token === '--idempotency-key' || token === '--data-dir') {
+    if (
+      token === '--server'
+      || token === '--credentials'
+      || token === '--cursor'
+      || token === '--limit'
+      || token === '--idempotency-key'
+      || token === '--data-dir'
+    ) {
       i += 1;
       continue;
     }
@@ -131,15 +139,55 @@ export async function main(args = process.argv.slice(2)): Promise<void> {
   }
 
   if (subcommand === 'mcp') {
+    const mcpIdx = args.indexOf('mcp');
+    const mcpAction = mcpIdx >= 0 ? args[mcpIdx + 1] : undefined;
+
+    if (args.includes('--help') || args.includes('-h')) {
+      process.stdout.write(buildMcpHelpText());
+      return;
+    }
+
+    if (mcpAction === 'config') {
+      const rawFormat = getFlagValue(args, 'format') ?? 'codex';
+      if (rawFormat !== 'codex' && rawFormat !== 'codex-toml' && rawFormat !== 'claude-json') {
+        throw new Error(`알 수 없는 --format 값입니다: ${rawFormat} (codex | codex-toml | claude-json)`);
+      }
+      const snippet = formatMcpConfig({
+        format: rawFormat as McpConfigFormat,
+        name: getFlagValue(args, 'name'),
+        serverUrl: getFlagValue(args, 'server'),
+        credentialsPath: getFlagValue(args, 'credentials'),
+        http: args.includes('--http'),
+        mcpUrl: getFlagValue(args, 'mcp-url'),
+        bearerTokenEnvVar: getFlagValue(args, 'bearer-token-env-var'),
+      });
+      process.stdout.write(snippet);
+      return;
+    }
+
     const serverUrl = getFlagValue(args, 'server');
-    const running = await startMcpStdioServer({ serverUrl });
+    const credentialsPath = getFlagValue(args, 'credentials');
+    const running = await startMcpStdioServer({ serverUrl, credentialsPath });
     await new Promise<void>(resolve => {
+      let settled = false;
       const done = () => {
+        if (settled) return;
+        settled = true;
+        process.removeListener('SIGINT', done);
+        process.removeListener('SIGTERM', done);
+        process.stdin.removeListener('end', done);
+        process.stdin.removeListener('close', done);
         void running.close().finally(resolve);
+      };
+      const prevOnClose = running.transport.onclose;
+      running.transport.onclose = () => {
+        prevOnClose?.();
+        done();
       };
       process.once('SIGINT', done);
       process.once('SIGTERM', done);
       process.stdin.once('end', done);
+      process.stdin.once('close', done);
     });
     return;
   }

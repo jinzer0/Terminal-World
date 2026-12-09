@@ -68,6 +68,7 @@ export interface McpToolDeps {
   bridgeClient?: BridgeClient;
   credentialsPath?: string;
   credentialStore?: CredentialStoreAdapter;
+  bearerTokenProvider?: () => string | undefined;
   serverUrl?: string;
 }
 
@@ -278,6 +279,7 @@ class InProcessTokenRunner {
     private readonly services: InProcessMcpServices,
     private readonly store: CredentialStoreAdapter,
     private readonly serverUrl: string,
+    private readonly bearerTokenProvider?: () => string | undefined,
   ) {}
 
   private refreshAndSave(refreshToken: string): StoredCredentials {
@@ -305,7 +307,16 @@ class InProcessTokenRunner {
     return this.store.load();
   }
 
+  getRequestBearerToken(): string | undefined {
+    const token = this.bearerTokenProvider?.()?.trim();
+    return token ? token : undefined;
+  }
+
   authenticate(requiredScopes: readonly IntegrationScope[] = []) {
+    const bearer = this.getRequestBearerToken();
+    if (bearer) {
+      return this.services.integrationAuthService.authenticateAccessToken(bearer, requiredScopes);
+    }
     const creds = this.store.load();
     if (!creds) {
       throw new ServiceError('UNAUTHORIZED', '인증된 MCP 연동 자격이 없어요.');
@@ -323,8 +334,8 @@ class InProcessTokenRunner {
   }
 
   optionalMemberId(): string | null {
-    const creds = this.store.load();
-    if (!creds) return null;
+    const bearer = this.getRequestBearerToken();
+    if (!bearer && !this.store.load()) return null;
     try {
       return this.authenticate([]).member.id;
     } catch {
@@ -339,6 +350,17 @@ class InProcessTokenRunner {
     requestPayload: unknown,
     fn: (memberId: string, auth: AuthenticatedIntegrationContext) => T,
   ): T {
+    const bearer = this.getRequestBearerToken();
+    if (bearer) {
+      return this.services.integrationAuthService.executeAuthorizedWrite({
+        token: bearer,
+        requiredScopes,
+        operation,
+        idempotencyKey,
+        requestPayload,
+        fn: auth => fn(auth.member.id, auth),
+      });
+    }
     const creds = this.store.load();
     if (!creds) {
       throw new ServiceError('UNAUTHORIZED', '인증된 MCP 연동 자격이 없어요.');
@@ -377,7 +399,9 @@ export function registerTerminalWorldTools(server: McpServer, deps: McpToolDeps)
 
   const store = deps.credentialStore ?? createFileCredentialStore(deps.credentialsPath);
   const serverUrl = deps.bridgeClient?.baseUrl ?? deps.serverUrl ?? 'in-process';
-  const runner = deps.services ? new InProcessTokenRunner(deps.services, store, serverUrl) : null;
+  const runner = deps.services
+    ? new InProcessTokenRunner(deps.services, store, serverUrl, deps.bearerTokenProvider)
+    : null;
   const bridge = deps.bridgeClient ?? null;
 
   const getBridgeCreds = () => (bridge ? (deps.credentialStore ? store.load() : bridge.getCredentials()) : runner!.getCredentials());
@@ -406,18 +430,20 @@ export function registerTerminalWorldTools(server: McpServer, deps: McpToolDeps)
       idempotencyKey?: string;
     } = {},
   ) => {
+    const bearer = deps.bearerTokenProvider?.()?.trim() || undefined;
     const creds = getBridgeCreds();
-    if (opts.auth === true && !creds) {
+    const effectiveToken = bearer ?? creds?.accessToken;
+    if (opts.auth === true && !effectiveToken) {
       throw new ServiceError('UNAUTHORIZED', '인증된 MCP 연동 자격이 없어요.');
     }
     try {
       return await bridge!.request<T>(method, path, {
         ...opts,
-        token: creds?.accessToken,
+        token: effectiveToken,
       });
     } catch (error) {
       const err = toServiceError(error);
-      if (err.code === 'AUTH_EXPIRED' && creds?.refreshToken && opts.auth !== false) {
+      if (!bearer && err.code === 'AUTH_EXPIRED' && creds?.refreshToken && opts.auth !== false) {
         const refreshed = await bridge!.refreshStoredCredentials(creds.refreshToken);
         saveBridgeCreds(refreshed);
         return await bridge!.request<T>(method, path, {
@@ -438,14 +464,16 @@ export function registerTerminalWorldTools(server: McpServer, deps: McpToolDeps)
   }, async () => {
     try {
       if (runner) {
+        const bearer = runner.getRequestBearerToken();
         const creds = runner.getCredentials();
-        if (!creds) {
+        if (!bearer && !creds) {
           return mcpSuccess({ authenticated: false, role: 'guest', scopes: [] });
         }
         try {
           const auth = runner.authenticate([]);
           return mcpSuccess({
             authenticated: true,
+            authSource: bearer ? 'bearer' : 'stored',
             member: auth.member,
             grantId: auth.grant.id,
             channel: auth.grant.channel,
@@ -501,9 +529,9 @@ export function registerTerminalWorldTools(server: McpServer, deps: McpToolDeps)
   server.registerTool('auth_start_approval', {
     description: '비밀번호 없이 6자리 원타임 승인 코드(5분 만료)를 발급합니다. 사용자가 SSH TUI 또는 CLI에서 직접 승인해야 합니다.',
     inputSchema: {
-      scopes: z.array(z.enum(['read', 'write', 'admin'])).min(1).default(['read', 'write']),
-      requestedTtlSec: z.number().int().positive().optional(),
-      clientLabel: z.string().min(1).max(100).default('mcp-host'),
+      scopes: z.array(z.enum(['read', 'write', 'admin'])).min(1).default(['read', 'write']).describe('요청할 권한 범위 목록 (기본 ["read", "write"])'),
+      requestedTtlSec: z.number().int().positive().optional().describe('자격 유효기간(초). 일반 최대 30일, 관리자 최대 4시간'),
+      clientLabel: z.string().min(1).max(100).default('mcp-host').describe('연동 클라이언트 표시 이름 (예: codex-cli)'),
     },
   }, async args => {
     try {
@@ -533,7 +561,7 @@ export function registerTerminalWorldTools(server: McpServer, deps: McpToolDeps)
   server.registerTool('auth_complete_approval', {
     description: '사용자가 승인한 6자리 코드를 Access/Refresh 토큰으로 교환해 로컬 보안 저장소(0600)에 저장합니다.',
     inputSchema: {
-      code: z.string().length(6),
+      code: z.string().length(6).describe('auth_start_approval로 발급받아 사용자가 승인한 6자리 영숫자 코드'),
     },
   }, async args => {
     try {
@@ -972,9 +1000,9 @@ export function registerTerminalWorldTools(server: McpServer, deps: McpToolDeps)
   server.registerTool('post_list', {
     description: '특정 게시판의 게시글 목록을 커서 페이지네이션으로 조회합니다.',
     inputSchema: {
-      boardId: z.string().min(1),
-      cursor: z.string().optional(),
-      limit: z.number().int().min(1).max(100).optional(),
+      boardId: z.string().min(1).describe('게시판 ID (free | dev-qna | info | mcp | skills | opensource | recruitment)'),
+      cursor: z.string().optional().describe('다음 페이지 커서 토큰'),
+      limit: z.number().int().min(1).max(100).optional().describe('조회 개수 (1~100)'),
     },
   }, async args => {
     try {
@@ -997,7 +1025,7 @@ export function registerTerminalWorldTools(server: McpServer, deps: McpToolDeps)
   server.registerTool('post_get', {
     description: '게시글 상세와 댓글 목록을 조회합니다.',
     inputSchema: {
-      postId: z.string().min(1),
+      postId: z.string().min(1).describe('조회할 게시글 ID'),
     },
   }, async args => {
     try {
@@ -1011,12 +1039,12 @@ export function registerTerminalWorldTools(server: McpServer, deps: McpToolDeps)
   });
 
   server.registerTool('post_create', {
-    description: '게시판에 새 글을 작성합니다.',
+    description: '게시판에 새 글을 작성합니다. (모집 게시판은 recruitment_create 사용 권장)',
     inputSchema: {
-      boardId: z.string().min(1),
-      title: z.string().min(1),
-      body: z.string().min(1),
-      idempotencyKey: z.string().optional(),
+      boardId: z.string().min(1).describe('게시판 ID (free | dev-qna | info | mcp | skills | opensource)'),
+      title: z.string().min(1).describe('게시글 제목'),
+      body: z.string().min(1).describe('게시글 본문 (최대 10,000자)'),
+      idempotencyKey: z.string().optional().describe('중복 작성 방지용 멱등키 (UUID 등)'),
     },
   }, async args => {
     try {
@@ -1118,9 +1146,9 @@ export function registerTerminalWorldTools(server: McpServer, deps: McpToolDeps)
   server.registerTool('comment_create', {
     description: '게시글에 댓글을 작성합니다.',
     inputSchema: {
-      postId: z.string().min(1),
-      body: z.string().min(1),
-      idempotencyKey: z.string().optional(),
+      postId: z.string().min(1).describe('댓글을 달 대상 게시글 ID'),
+      body: z.string().min(1).describe('댓글 본문 (최대 1,000자)'),
+      idempotencyKey: z.string().optional().describe('중복 댓글 방지용 멱등키 (UUID 등)'),
     },
   }, async args => {
     try {
@@ -2052,6 +2080,83 @@ export function registerTerminalWorldTools(server: McpServer, deps: McpToolDeps)
         return mcpSuccess(wrapUntrustedValue(data));
       }
       const res = await bridgeRequest('GET', '/oss/issue/explain', { query: { id: args.issueId } });
+      return mcpSuccess(wrapUntrustedValue(res.data), res.meta);
+    } catch (error) {
+      return mcpError(error);
+    }
+  });
+
+  server.registerTool('oss_get_repo_readme', {
+    description: '공개 GitHub 저장소의 README.md 본문을 조회합니다(캐시·오프라인 폴백 지원).',
+    inputSchema: {
+      repoFullName: z.string().min(1).describe('저장소 전체 이름 (예: owner/repo)'),
+    },
+  }, async args => {
+    try {
+      if (deps.services) {
+        if (!deps.services.discovery?.getRepoReadme) {
+          throw new ServiceError('EXTERNAL_UNAVAILABLE', 'README 조회 모듈이 연결되지 않았어요.');
+        }
+        const data = await deps.services.discovery.getRepoReadme(args.repoFullName);
+        return mcpSuccess(wrapUntrustedValue(data));
+      }
+      const res = await bridgeRequest('GET', '/oss/readme', { query: { repo: args.repoFullName } });
+      return mcpSuccess(wrapUntrustedValue(res.data), res.meta);
+    } catch (error) {
+      return mcpError(error);
+    }
+  });
+
+  server.registerTool('oss_search_prs', {
+    description: '공개 GitHub Pull Request 목록을 저장소·언어·토픽·키워드·상태별로 검색합니다.',
+    inputSchema: {
+      repoFullName: z.string().optional().describe('특정 저장소 필터 (예: owner/repo)'),
+      language: z.string().optional().describe('프로그래밍 언어 필터'),
+      topic: z.string().optional().describe('토픽 필터'),
+      q: z.string().optional().describe('검색어'),
+      state: z.enum(['open', 'closed', 'all']).optional().describe('PR 상태 (기본 open)'),
+      limit: z.number().int().min(1).max(50).optional().describe('조회 개수 (1~50)'),
+    },
+  }, async args => {
+    try {
+      if (deps.services) {
+        if (!deps.services.discovery?.searchPullRequests) {
+          throw new ServiceError('EXTERNAL_UNAVAILABLE', 'Pull Request 탐색 모듈이 연결되지 않았어요.');
+        }
+        const data = await deps.services.discovery.searchPullRequests(args);
+        return mcpSuccess(wrapUntrustedValue(data));
+      }
+      const res = await bridgeRequest('GET', '/oss/prs', {
+        query: {
+          repo: args.repoFullName,
+          language: args.language,
+          topic: args.topic,
+          q: args.q,
+          state: args.state,
+          limit: args.limit,
+        },
+      });
+      return mcpSuccess(wrapUntrustedValue(res.data), res.meta);
+    } catch (error) {
+      return mcpError(error);
+    }
+  });
+
+  server.registerTool('oss_get_pr', {
+    description: '공개 GitHub Pull Request 상세(브랜치, diff 통계, 본문 Markdown)를 조회합니다.',
+    inputSchema: {
+      prId: z.string().min(1).describe('PR 식별자 (예: owner/repo#42)'),
+    },
+  }, async args => {
+    try {
+      if (deps.services) {
+        if (!deps.services.discovery?.getPullRequestDetail) {
+          throw new ServiceError('EXTERNAL_UNAVAILABLE', 'Pull Request 상세 모듈이 연결되지 않았어요.');
+        }
+        const data = await deps.services.discovery.getPullRequestDetail(args.prId);
+        return mcpSuccess(wrapUntrustedValue(data));
+      }
+      const res = await bridgeRequest('GET', '/oss/pr', { query: { id: args.prId } });
       return mcpSuccess(wrapUntrustedValue(res.data), res.meta);
     } catch (error) {
       return mcpError(error);
