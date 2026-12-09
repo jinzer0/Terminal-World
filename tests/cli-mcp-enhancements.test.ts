@@ -10,6 +10,7 @@ import { PassThrough } from 'node:stream';
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
 import type { JSONRPCMessage } from '@modelcontextprotocol/sdk/types.js';
 import { runCli } from '../src/cli-cmd/router.js';
+import { formatHumanOutput } from '../src/cli-cmd/format.js';
 import { FakeClock } from '../src/core/clock.js';
 import { buildMcpHelpText, formatMcpConfig } from '../src/mcp/config.js';
 import { startMcpStdioServer } from '../src/mcp/stdio-server.js';
@@ -747,4 +748,75 @@ test('Review regressions: real piped stdin (isTTY undefined), profile --preview 
     await server.stop();
     rmSync(tempDir, { recursive: true, force: true });
   }
+});
+
+test('Formatter regressions: ANSI sanitization, explain evidence fields, lobby online/away split, and notice publicationState', () => {
+  // 1. ANSI/OSC escape sequences are stripped from remote README/PR/issue output
+  const readmeText = formatHumanOutput('oss', 'readme', {
+    readme: {
+      repoFullName: 'evil/repo',
+      checkedAt: '2026-12-09T07:00:00.000Z',
+      dataOrigin: 'live_github',
+      contentMarkdown: '# Title\n\x1b[31mRED\x1b[0m\x1b]52;c;Zm9v\x07safe-line',
+    },
+    stale: false,
+  });
+  assert.ok(!readmeText.includes('\x1b'));
+  assert.ok(readmeText.includes('REDsafe-line'));
+
+  // 2. oss issue explain preserves backgroundKnowledge, recommendationReason, and evidenceLinks
+  const explainText = formatHumanOutput('oss', 'issue explain', {
+    issue: { id: 'demo/repo#7', dataOrigin: 'live_github', checkedAt: '2026-12-09T07:00:00.000Z' },
+    explanation: {
+      issueId: 'demo/repo#7',
+      mode: 'demo',
+      availabilityState: 'available',
+      demoAuthoredAt: '2026-12-01T00:00:00.000Z',
+      sourceCheckedAt: '2026-12-09T07:00:00.000Z',
+      summary: '요약 문장입니다.',
+      backgroundKnowledge: 'TypeScript ESM 기초',
+      recommendationReason: '재현 단계가 명확한 좋은 첫 이슈입니다.',
+      evidenceLinks: ['https://github.com/demo/repo/issues/7'],
+      disclaimer: '원문 확인 필요',
+    },
+    stale: false,
+    latestUnconfirmed: false,
+  });
+  assert.ok(explainText.includes('요약: 요약 문장입니다.'));
+  assert.ok(explainText.includes('필요 배경지식: TypeScript ESM 기초'));
+  assert.ok(explainText.includes('추천 이유: 재현 단계가 명확한 좋은 첫 이슈입니다.'));
+  assert.ok(explainText.includes('https://github.com/demo/repo/issues/7'));
+
+  // 3. world lobby distinguishes awayCount from onlineCount
+  const lobbyText = formatHumanOutput('world', 'lobby', {
+    presence: {
+      onlineMembers: [],
+      awayMembers: [{ nickname: '자리비움유저' }],
+      members: [{ nickname: '자리비움유저' }],
+      onlineCount: 0,
+      awayCount: 1,
+      guestCount: 2,
+    },
+    notices: [],
+  });
+  assert.ok(lobbyText.includes('온라인 회원 0명 · 자리비움 1명 · 게스트 2명'));
+  assert.ok(lobbyText.includes('자리비움: @자리비움유저'));
+
+  // 4. notice list and notice get use publicationState
+  const noticeListText = formatHumanOutput('notice', 'list', {
+    items: [
+      { id: 'n1', publicationState: 'published', title: '진행 중 공지' },
+      { id: 'n2', publicationState: 'ended', title: '종료된 공지' },
+    ],
+  });
+  assert.ok(noticeListText.includes('(published) 진행 중 공지'));
+  assert.ok(noticeListText.includes('(ended) 종료된 공지'));
+
+  const noticeGetText = formatHumanOutput('notice', 'get', {
+    id: 'n2',
+    publicationState: 'ended',
+    title: '종료된 공지',
+    body: '본문',
+  });
+  assert.ok(noticeGetText.includes('(ended)'));
 });

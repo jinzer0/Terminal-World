@@ -2,9 +2,18 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 }
 
+function sanitizeTerminalText(raw: string): string {
+  return raw
+    .replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '')
+    .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, '')
+    .replace(/\x1b[P^_][\s\S]*?\x1b\\/g, '')
+    .replace(/\x1b[@-Z\\-_]/g, '')
+    .replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, '');
+}
+
 function str(value: unknown, fallback = ''): string {
   if (value === null || value === undefined) return fallback;
-  return String(value);
+  return sanitizeTerminalText(String(value));
 }
 
 function truncate(text: string, maxLen: number): string {
@@ -126,11 +135,32 @@ export function formatHumanOutput(resource: string, action: string, data: unknow
     if (action === 'lobby') {
       const notices = Array.isArray(data.notices) ? data.notices : [];
       const presence = isRecord(data.presence) ? data.presence : null;
-      const online = presence && Array.isArray(presence.members) ? presence.members.length : 0;
+      const onlineMembers = presence && Array.isArray(presence.onlineMembers) ? presence.onlineMembers : [];
+      const awayMembers = presence && Array.isArray(presence.awayMembers) ? presence.awayMembers : [];
+      const onlineCount = presence && typeof presence.onlineCount === 'number'
+        ? presence.onlineCount
+        : onlineMembers.length;
+      const awayCount = presence && typeof presence.awayCount === 'number'
+        ? presence.awayCount
+        : awayMembers.length;
       const guests = presence ? str(presence.guestCount, '0') : '0';
       const lines = [
-        `Lobby 현황: 온라인 회원 ${online}명 · 게스트 ${guests}명 · 게시 중 공지 ${notices.length}건`,
+        `Lobby 현황: 온라인 회원 ${onlineCount}명 · 자리비움 ${awayCount}명 · 게스트 ${guests}명 · 게시 중 공지 ${notices.length}건`,
       ];
+      if (onlineMembers.length > 0) {
+        const names = onlineMembers
+          .filter(isRecord)
+          .map(m => `@${str(m.nickname)}`)
+          .join(', ');
+        if (names) lines.push(`온라인: ${names}`);
+      }
+      if (awayMembers.length > 0) {
+        const names = awayMembers
+          .filter(isRecord)
+          .map(m => `@${str(m.nickname)}`)
+          .join(', ');
+        if (names) lines.push(`자리비움: ${names}`);
+      }
       for (const n of notices.slice(0, 10)) {
         if (isRecord(n)) {
           lines.push(`- [${str(n.id)}] ${str(n.title)}`);
@@ -236,11 +266,11 @@ export function formatHumanOutput(resource: string, action: string, data: unknow
     if (action === 'list' && Array.isArray(data.items)) {
       if (data.items.length === 0) return '공지사항이 없습니다.\n';
       return data.items
-        .map(n => (isRecord(n) ? `- [${str(n.id)}] (${str(n.state)}) ${str(n.title)}` : String(n)))
+        .map(n => (isRecord(n) ? `- [${str(n.id)}] (${str(n.publicationState ?? n.state)}) ${str(n.title)}` : String(n)))
         .join('\n') + '\n';
     }
     if (action === 'get') {
-      return `[공지 ${str(data.id)}] ${str(data.title)} (${str(data.state)})\n---\n${str(data.body)}\n`;
+      return `[공지 ${str(data.id)}] ${str(data.title)} (${str(data.publicationState ?? data.state)})\n---\n${str(data.body)}\n`;
     }
   }
 
@@ -311,13 +341,24 @@ export function formatHumanOutput(resource: string, action: string, data: unknow
       const issue = isRecord(data.issue) ? data.issue : undefined;
       const exp = data.explanation;
       const header = formatOssFreshnessHeader(data, issue);
-      return [
+      const lines = [
         ...header,
         `[데모 AI 설명 · mode=${str(exp.mode, 'demo')} · 상태=${str(exp.availabilityState)}]`,
         `이슈: ${str(exp.issueId ?? issue?.id)} · 작성 시점: ${str(exp.demoAuthoredAt, '-')} · 원문 확인: ${str(exp.sourceCheckedAt, '-')}`,
         '---',
-        str(exp.summary ?? exp.unavailableReason ?? ''),
-      ].join('\n') + '\n';
+      ];
+      if (exp.summary) lines.push(`요약: ${str(exp.summary)}`);
+      if (exp.unavailableReason) lines.push(`설명 불가 사유: ${str(exp.unavailableReason)}`);
+      if (exp.backgroundKnowledge) lines.push(`필요 배경지식: ${str(exp.backgroundKnowledge)}`);
+      if (exp.recommendationReason) lines.push(`추천 이유: ${str(exp.recommendationReason)}`);
+      if (Array.isArray(exp.evidenceLinks) && exp.evidenceLinks.length > 0) {
+        lines.push('근거 링크:');
+        for (const link of exp.evidenceLinks) {
+          lines.push(`  - ${str(link)}`);
+        }
+      }
+      if (exp.disclaimer) lines.push(`참고: ${str(exp.disclaimer)}`);
+      return `${lines.join('\n')}\n`;
     }
     if (action === 'readme' && isRecord(data.readme)) {
       const r = data.readme;
