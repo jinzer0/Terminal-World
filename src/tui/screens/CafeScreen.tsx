@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Box, Text, useInput } from 'ink';
+import { FooterHints, useContentHeight } from '../design/WorkbenchShell.js';
 import type { MemberRecord } from '../../core/auth-service.js';
 import type {
   BoardRecord,
@@ -16,14 +17,12 @@ import { TextInput } from '../components/TextInput.js';
 import { formatKstShort, wrapLinesByWidth } from '../design/format.js';
 import { ClickableBox, ModalBackdrop } from '../design/pointer.js';
 import {
-  ActionButton,
   computeScrollWindow,
   Divider,
   EmptyState,
   ListRow,
   NoticeBanner,
   Panel,
-  PillButton,
   PillTag,
 } from '../design/primitives.js';
 import {
@@ -72,6 +71,7 @@ export function CafeScreen({
   onOpenRecruitment,
   onReportTarget,
 }: CafeScreenProps) {
+  const contentHeight = useContentHeight(height);
   const tokens = useMemo(() => resolveDesignTokens(theme), [theme]);
   const [boards, setBoards] = useState<BoardRecord[]>([]);
   const [boardIndex, setBoardIndex] = useState(0);
@@ -186,11 +186,11 @@ export function CafeScreen({
   }, [posts, searchQuery]);
 
   const hasBanner = Boolean(errorMessage || statusMessage);
-  const postsVisibleCount = Math.max(3, height - 5 - (searching || searchQuery ? 1 : 0) - (hasBanner ? 1 : 0));
+  const postsVisibleCount = Math.max(3, contentHeight - 3 - (searching || searchQuery ? 1 : 0) - (hasBanner ? 1 : 0));
   const postsWindow = computeScrollWindow(filteredPosts.length, postIndex, postsVisibleCount);
 
   const detailReadingWidth = Math.min(LAYOUT.maxReadingWidth, Math.max(20, width - 4));
-  const detailContentHeight = Math.max(7, height - 5 - (hasBanner ? 1 : 0));
+  const detailContentHeight = Math.max(7, contentHeight - 4 - (hasBanner ? 1 : 0));
   const detailMdLines = useMemo(() => {
     if (!detail) return [];
     return detailViewMode === 'raw'
@@ -638,7 +638,7 @@ export function CafeScreen({
   }
 
   const selectedComment = detail?.comments[commentIndex];
-  const formBodyHeight = Math.max(4, height - 9 - (hasBanner ? 1 : 0));
+  const formBodyHeight = Math.max(4, contentHeight - 7 - (hasBanner ? 1 : 0));
   const formInnerWidth = Math.max(24, width - 4);
 
   return (
@@ -680,13 +680,19 @@ export function CafeScreen({
               ))}
             </Box>
             {mode === 'boards' && (
-              <Box marginTop={1} overflow="hidden">
-                <Text color={tokens.ink.ink4} wrap="truncate-end">
-                  {splitBoards
-                    ? `↑↓ · Enter/Tab · Esc`
-                    : `↑↓ 선택 ${GLYPHS.separator} Enter 입장 ${GLYPHS.separator} Esc 복귀`}
-                </Text>
-              </Box>
+              <FooterHints
+                tokens={tokens}
+                maxWidth={width}
+                hints={[
+                  { key: '↑↓', label: '선택' },
+                  activeBoard?.id === 'recruitment' && onOpenRecruitment
+                    ? { key: 'Enter', label: '모집공간', onClick: onOpenRecruitment }
+                    : { key: 'Enter', label: '글목록', onClick: () => setMode('posts') },
+                  splitBoards && activeBoard?.id === 'recruitment' && onOpenRecruitment &&
+                    { key: 'Tab/→', label: '글목록', onClick: () => setMode('posts') },
+                  { key: 'Esc', label: '복귀', onClick: onBack },
+                ]}
+              />
             )}
           </Panel>
         )}
@@ -737,24 +743,6 @@ export function CafeScreen({
                   />
                 ))
               )}
-            </Box>
-            <Box marginTop={1} flexDirection="row" gap={1} overflow="hidden">
-              <PillButton
-                tokens={tokens}
-                shortcut="Enter/→"
-                label="글목록"
-                primary
-                onClick={() => setMode('posts')}
-              />
-              {activeBoard.id === 'recruitment' && onOpenRecruitment ? (
-                <ActionButton
-                  tokens={tokens}
-                  shortcut="Enter"
-                  label="모집공간"
-                  onClick={onOpenRecruitment}
-                />
-              ) : null}
-              <ActionButton tokens={tokens} shortcut="Esc" label="복귀" onClick={onBack} />
             </Box>
           </Panel>
         )}
@@ -844,51 +832,37 @@ export function CafeScreen({
                 })
               )}
             </ClickableBox>
-            <Box marginTop={1} flexDirection="row" gap={1} overflow="hidden">
-              <PillButton
-                tokens={tokens}
-                shortcut="w"
-                label="글쓰기"
-                primary
-                onClick={openCreatePost}
-              />
-              <ActionButton
-                tokens={tokens}
-                shortcut="/"
-                label="검색"
-                active={searching || Boolean(searchQuery)}
-                onClick={() => setSearching(true)}
-              />
-              {hasMore ? (
-                <ActionButton
-                  tokens={tokens}
-                  shortcut="n"
-                  label="다음"
-                  onClick={() => activeBoard && loadPosts(activeBoard.id, nextCursor)}
-                />
-              ) : null}
-              <ActionButton
-                tokens={tokens}
-                shortcut="p"
-                label="첫페이지"
-                onClick={() => activeBoard && loadPosts(activeBoard.id, null)}
-              />
-              {onOpenRecruitment && activeBoard.id === 'recruitment' ? (
-                <ActionButton
-                  tokens={tokens}
-                  shortcut="r"
-                  label="모집"
-                  tone="accent"
-                  onClick={onOpenRecruitment}
-                />
-              ) : null}
-              <ActionButton
-                tokens={tokens}
-                shortcut={splitBoards ? '←/Esc' : 'Esc'}
-                label="게시판"
-                onClick={() => setMode('boards')}
-              />
-            </Box>
+            <FooterHints
+              tokens={tokens}
+              maxWidth={width}
+              hints={[
+                { key: 'w', label: '글쓰기', onClick: openCreatePost },
+                {
+                  key: '/',
+                  label: '검색',
+                  active: searching || Boolean(searchQuery),
+                  onClick: () => setSearching(true),
+                },
+                hasMore && {
+                  key: 'n',
+                  label: '다음',
+                  onClick: () => activeBoard && loadPosts(activeBoard.id, nextCursor),
+                },
+                {
+                  key: 'p',
+                  label: '첫페이지',
+                  onClick: () => activeBoard && loadPosts(activeBoard.id, null),
+                },
+                onOpenRecruitment &&
+                  activeBoard.id === 'recruitment' && {
+                    key: 'r',
+                    label: '모집',
+                    tone: 'accent',
+                    onClick: onOpenRecruitment,
+                  },
+                { key: splitBoards ? '←/Esc' : 'Esc', label: '게시판', onClick: () => setMode('boards') },
+              ]}
+            />
           </Panel>
         )}
 
@@ -1023,94 +997,68 @@ export function CafeScreen({
                 })
               )}
             </ClickableBox>
-            <Box flexDirection="row" gap={1} overflow="hidden">
-              <PillButton
-                tokens={tokens}
-                shortcut="c"
-                label="댓글 작성"
-                primary
-                onClick={openCreateComment}
-              />
-              <ActionButton
-                tokens={tokens}
-                shortcut="v"
-                label={detailViewMode === 'preview' ? 'Raw' : 'MD'}
-                onClick={() => {
-                  setDetailViewMode(prev => (prev === 'preview' ? 'raw' : 'preview'));
-                  setDetailBodyScroll(0);
-                }}
-              />
-              {canEditPost ? (
-                <ActionButton
-                  tokens={tokens}
-                  shortcut="e"
-                  label="수정"
-                  onClick={openEditPost}
-                />
-              ) : null}
-              {canDeletePost ? (
-                <ActionButton
-                  tokens={tokens}
-                  shortcut="d"
-                  label="삭제"
-                  tone="danger"
-                  onClick={requestDeletePost}
-                />
-              ) : null}
-              {selectedComment && canDeleteComment(selectedComment) ? (
-                <ActionButton
-                  tokens={tokens}
-                  shortcut="x"
-                  label="댓글삭제"
-                  tone="danger"
-                  onClick={() => requestDeleteComment(selectedComment)}
-                />
-              ) : null}
-              {onReportTarget ? (
-                <ActionButton
-                  tokens={tokens}
-                  shortcut="r"
-                  label="글신고"
-                  onClick={() => {
+            <FooterHints
+              tokens={tokens}
+              maxWidth={width}
+              hints={[
+                { key: 'c', label: '댓글 작성', onClick: openCreateComment },
+                {
+                  key: 'v',
+                  label: detailViewMode === 'preview' ? 'Raw' : 'MD',
+                  onClick: () => {
+                    setDetailViewMode(prev => (prev === 'preview' ? 'raw' : 'preview'));
+                    setDetailBodyScroll(0);
+                  },
+                },
+                canEditPost && { key: 'e', label: '수정', onClick: openEditPost },
+                canDeletePost && { key: 'd', label: '삭제', tone: 'danger', onClick: requestDeletePost },
+                selectedComment &&
+                  canDeleteComment(selectedComment) && {
+                    key: 'x',
+                    label: '댓글삭제',
+                    tone: 'danger',
+                    onClick: () => requestDeleteComment(selectedComment),
+                  },
+                onReportTarget && {
+                  key: 'r',
+                  label: '글신고',
+                  onClick: () => {
                     if (!currentMember) {
                       setStatusMessage('');
                       setErrorMessage('로그인한 회원만 신고할 수 있어요.');
                       return;
                     }
                     onReportTarget('post', detail.id, `[게시글] ${detail.title}`);
-                  }}
-                />
-              ) : null}
-              {onReportTarget && selectedComment ? (
-                <ActionButton
-                  tokens={tokens}
-                  shortcut="R"
-                  label="댓글신고"
-                  onClick={() => {
-                    if (!currentMember) {
-                      setStatusMessage('');
-                      setErrorMessage('로그인한 회원만 신고할 수 있어요.');
-                      return;
-                    }
-                    onReportTarget(
-                      'comment',
-                      selectedComment.id,
-                      `[댓글] @${selectedComment.authorNickname}: ${selectedComment.body}`,
-                    );
-                  }}
-                />
-              ) : null}
-              <ActionButton
-                tokens={tokens}
-                shortcut="Esc"
-                label="목록"
-                onClick={() => {
-                  setDetail(null);
-                  setMode('posts');
-                  if (activeBoard) loadPosts(activeBoard.id, null);
-                }}
-              />
-            </Box>
+                  },
+                },
+                onReportTarget &&
+                  selectedComment && {
+                    key: 'R',
+                    label: '댓글신고',
+                    onClick: () => {
+                      if (!currentMember) {
+                        setStatusMessage('');
+                        setErrorMessage('로그인한 회원만 신고할 수 있어요.');
+                        return;
+                      }
+                      onReportTarget(
+                        'comment',
+                        selectedComment.id,
+                        `[댓글] @${selectedComment.authorNickname}: ${selectedComment.body}`,
+                      );
+                    },
+                  },
+                {
+                  key: 'Esc',
+                  label: '목록',
+                  onClick: () => {
+                    setDetail(null);
+                    setMode('posts');
+                    if (activeBoard) loadPosts(activeBoard.id, null);
+                  },
+                },
+              ]}
+            />
           </Panel>
         )}
 
@@ -1155,30 +1103,26 @@ export function CafeScreen({
                 onFocus={() => setFormField('body')}
               />
             </Box>
-            <Box marginTop={1} flexDirection="row" gap={1} overflow="hidden">
-              <ActionButton
-                tokens={tokens}
-                shortcut="Tab"
-                label="필드 전환"
-                onClick={() => setFormField(prev => (prev === 'title' ? 'body' : 'title'))}
-              />
-              <PillButton
-                tokens={tokens}
-                shortcut="Ctrl+S"
-                label="저장"
-                primary
-                onClick={submitPostForm}
-              />
-              <ActionButton
-                tokens={tokens}
-                shortcut="Esc"
-                label="취소"
-                onClick={() => {
-                  setMode(mode === 'editPost' ? 'detail' : 'posts');
-                  setErrorMessage('');
-                }}
-              />
-            </Box>
+            <FooterHints
+              tokens={tokens}
+              maxWidth={width}
+              hints={[
+                {
+                  key: 'Tab',
+                  label: '필드 전환',
+                  onClick: () => setFormField(prev => (prev === 'title' ? 'body' : 'title')),
+                },
+                { key: 'Ctrl+S', label: '저장', onClick: submitPostForm },
+                {
+                  key: 'Esc',
+                  label: '취소',
+                  onClick: () => {
+                    setMode(mode === 'editPost' ? 'detail' : 'posts');
+                    setErrorMessage('');
+                  },
+                },
+              ]}
+            />
           </Panel>
         )}
 
@@ -1192,28 +1136,25 @@ export function CafeScreen({
               onChange={setDraftComment}
               focused={active && !confirmAction}
               maxLength={1000}
-              visibleLines={Math.max(4, height - 8 - (hasBanner ? 1 : 0))}
+              visibleLines={Math.max(4, contentHeight - 6 - (hasBanner ? 1 : 0))}
               width={formInnerWidth}
               tokens={tokens}
             />
-            <Box marginTop={1} flexDirection="row" gap={1} overflow="hidden">
-              <PillButton
-                tokens={tokens}
-                shortcut="Ctrl+S"
-                label="저장"
-                primary
-                onClick={submitCommentForm}
-              />
-              <ActionButton
-                tokens={tokens}
-                shortcut="Esc"
-                label="취소"
-                onClick={() => {
-                  setMode('detail');
-                  setErrorMessage('');
-                }}
-              />
-            </Box>
+            <FooterHints
+              tokens={tokens}
+              maxWidth={width}
+              hints={[
+                { key: 'Ctrl+S', label: '저장', onClick: submitCommentForm },
+                {
+                  key: 'Esc',
+                  label: '취소',
+                  onClick: () => {
+                    setMode('detail');
+                    setErrorMessage('');
+                  },
+                },
+              ]}
+            />
           </Panel>
         )}
       </Box>

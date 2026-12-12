@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Box, Text, useInput, usePaste, useStdout } from 'ink';
+import { FooterHints, useContentHeight } from '../design/WorkbenchShell.js';
 import { KST_OFFSET_MS } from '../../core/clock.js';
 import type {
   ContributionIssuesResult,
@@ -16,7 +17,6 @@ import type {
 import { ServiceError } from '../../core/errors.js';
 import { MarkdownLineView } from '../components/MarkdownPreview.js';
 import {
-  ActionButton,
   computeScrollWindow,
   Divider,
   EmptyState,
@@ -497,6 +497,7 @@ export function OssDiscoveryScreen({
   active = true,
   onBack,
 }: OssDiscoveryScreenProps) {
+  const contentHeight = useContentHeight(height);
   const tokens = useMemo(() => resolveDesignTokens(theme), [theme]);
   const [activeTab, setActiveTab] = useState<OssDiscoveryTab>(initialTab);
   const [languageFilter, setLanguageFilter] = useState('');
@@ -650,7 +651,7 @@ export function OssDiscoveryScreen({
   const errorBannerRows = showErrorBanner ? 1 : 0;
   const bodyHeight = Math.max(
     4,
-    height - (3 + headerRows + editingRows + staleRows + loadingBannerRows + errorBannerRows),
+    contentHeight - (2 + headerRows + editingRows + staleRows + loadingBannerRows + errorBannerRows),
   );
 
   const detailLines = useMemo(() => {
@@ -1136,145 +1137,123 @@ export function OssDiscoveryScreen({
           )}
         </Box>
 
-        <Box flexDirection="row" gap={1} overflow="hidden">
-          {selectedDetail ? (
-            <>
-              <ActionButton
-                tokens={tokens}
-                shortcut="v"
-                label={viewMode === 'preview' ? 'Raw MD' : 'MD Preview'}
-                active={viewMode === 'preview'}
-                onClick={() => {
-                  setViewMode(prev => (prev === 'preview' ? 'raw' : 'preview'));
-                  setDetailScroll(0);
-                }}
-              />
-              <ActionButton
-                tokens={tokens}
-                shortcut="y"
-                label="URL 복사"
-                onClick={() => {
-                  const url =
-                    selectedDetail.kind === 'issue'
-                      ? selectedDetail.data.issue.sourceUrl
-                      : selectedDetail.kind === 'readme'
-                        ? selectedDetail.data.readme.sourceUrl
-                        : selectedDetail.data.pullRequest.sourceUrl;
-                  if (url && copyToTerminalClipboard(stdout, url)) {
-                    setCopyMessage(`원문 URL을 클립보드에 복사했어요: ${truncateByWidth(url, 48)}`);
-                  }
-                }}
-              />
-              {selectedDetail.kind === 'issue' && linkedPrIdForCurrentIssue ? (
-                <ActionButton
-                  tokens={tokens}
-                  shortcut="p"
-                  label="연결 PR"
-                  onClick={() => {
-                    setActiveTab('prs');
-                    void openPullRequestDetail(linkedPrIdForCurrentIssue);
-                  }}
-                />
-              ) : null}
-              {selectedDetail.kind === 'readme' ? (
-                <ActionButton
-                  tokens={tokens}
-                  shortcut="p"
-                  label="저장소 PR"
-                  onClick={() => {
-                    setRepoScopeFilter(selectedDetail.repo.fullName);
-                    setSelectedDetail(null);
-                    setDetailScroll(0);
-                    setActiveTab('prs');
-                  }}
-                />
-              ) : null}
-              <ActionButton
-                tokens={tokens}
-                shortcut="Esc"
-                label="목록"
-                onClick={() => {
-                  setSelectedDetail(null);
-                  setDetailScroll(0);
-                  setErrorMessage('');
-                }}
-              />
-              {detailLines.length > bodyHeight ? (
-                <Box marginLeft={1} flexShrink={1}>
-                  <Text color={tokens.ink.ink4} wrap="truncate-end">
-                    ↑↓/jk · PgUp/PgDn 스크롤 ({detailPositionLabel})
-                  </Text>
-                </Box>
-              ) : null}
-            </>
-          ) : (
-            <>
-              <ActionButton
-                tokens={tokens}
-                shortcut="l"
-                label="언어"
-                active={editingField === 'language'}
-                onClick={() => {
-                  setEditingField('language');
-                  setDraftInput(languageFilter);
-                }}
-              />
-              <ActionButton
-                tokens={tokens}
-                shortcut="t"
-                label="태그"
-                active={editingField === 'topic'}
-                onClick={() => {
-                  setEditingField('topic');
-                  setDraftInput(topicFilter);
-                }}
-              />
-              <ActionButton
-                tokens={tokens}
-                shortcut="/"
-                label="검색"
-                active={editingField === 'query'}
-                onClick={() => {
-                  setEditingField('query');
-                  setDraftInput(queryFilter);
-                }}
-              />
-              <ActionButton
-                tokens={tokens}
-                shortcut="c"
-                label="초기화"
-                onClick={() => {
-                  setLanguageFilter('');
-                  setTopicFilter('');
-                  setQueryFilter('');
-                  setRepoScopeFilter('');
-                }}
-              />
-              <ActionButton
-                tokens={tokens}
-                shortcut="r"
-                label="갱신"
-                onClick={() => void loadCurrentTab(activeTab, true)}
-              />
-              {width >= 96
-                ? QUICK_LANGS.map(lang => (
-                    <ActionButton
-                      key={lang}
-                      tokens={tokens}
-                      label={lang}
-                      active={languageFilter.toLowerCase() === lang.toLowerCase()}
-                      onClick={() =>
-                        setLanguageFilter(prev =>
-                          prev.toLowerCase() === lang.toLowerCase() ? '' : lang,
-                        )
+        <FooterHints
+          tokens={tokens}
+          maxWidth={width}
+          hints={
+            selectedDetail
+              ? [
+                  {
+                    key: 'v',
+                    label: viewMode === 'preview' ? 'Raw MD' : 'MD Preview',
+                    active: viewMode === 'preview',
+                    onClick: () => {
+                      setViewMode(prev => (prev === 'preview' ? 'raw' : 'preview'));
+                      setDetailScroll(0);
+                    },
+                  },
+                  {
+                    key: 'y',
+                    label: 'URL 복사',
+                    onClick: () => {
+                      const url =
+                        selectedDetail.kind === 'issue'
+                          ? selectedDetail.data.issue.sourceUrl
+                          : selectedDetail.kind === 'readme'
+                            ? selectedDetail.data.readme.sourceUrl
+                            : selectedDetail.data.pullRequest.sourceUrl;
+                      if (url && copyToTerminalClipboard(stdout, url)) {
+                        setCopyMessage(`원문 URL을 클립보드에 복사했어요: ${truncateByWidth(url, 48)}`);
                       }
-                    />
-                  ))
-                : null}
-              <ActionButton tokens={tokens} shortcut="Esc" label="복귀" onClick={onBack} />
-            </>
-          )}
-        </Box>
+                    },
+                  },
+                  selectedDetail.kind === 'issue' &&
+                    !!linkedPrIdForCurrentIssue && {
+                      key: 'p',
+                      label: '연결 PR',
+                      onClick: () => {
+                        setActiveTab('prs');
+                        void openPullRequestDetail(linkedPrIdForCurrentIssue);
+                      },
+                    },
+                  selectedDetail.kind === 'readme' && {
+                    key: 'p',
+                    label: '저장소 PR',
+                    onClick: () => {
+                      setRepoScopeFilter(selectedDetail.repo.fullName);
+                      setSelectedDetail(null);
+                      setDetailScroll(0);
+                      setActiveTab('prs');
+                    },
+                  },
+                  {
+                    key: 'Esc',
+                    label: '목록',
+                    onClick: () => {
+                      setSelectedDetail(null);
+                      setDetailScroll(0);
+                      setErrorMessage('');
+                    },
+                  },
+                  detailLines.length > bodyHeight && {
+                    key: '↑↓/jk · PgUp/PgDn',
+                    label: '스크롤 (' + detailPositionLabel + ')',
+                  },
+                ]
+              : [
+                  {
+                    key: 'l',
+                    label: '언어',
+                    active: editingField === 'language',
+                    onClick: () => {
+                      setEditingField('language');
+                      setDraftInput(languageFilter);
+                    },
+                  },
+                  {
+                    key: 't',
+                    label: '태그',
+                    active: editingField === 'topic',
+                    onClick: () => {
+                      setEditingField('topic');
+                      setDraftInput(topicFilter);
+                    },
+                  },
+                  {
+                    key: '/',
+                    label: '검색',
+                    active: editingField === 'query',
+                    onClick: () => {
+                      setEditingField('query');
+                      setDraftInput(queryFilter);
+                    },
+                  },
+                  {
+                    key: 'c',
+                    label: '초기화',
+                    onClick: () => {
+                      setLanguageFilter('');
+                      setTopicFilter('');
+                      setQueryFilter('');
+                      setRepoScopeFilter('');
+                    },
+                  },
+                  { key: 'r', label: '갱신', onClick: () => void loadCurrentTab(activeTab, true) },
+                  { key: 'Esc', label: '복귀', onClick: onBack },
+                  ...(width >= 96
+                    ? QUICK_LANGS.map(lang => ({
+                        key: '',
+                        label: lang,
+                        active: languageFilter.toLowerCase() === lang.toLowerCase(),
+                        onClick: () =>
+                          setLanguageFilter(prev =>
+                            prev.toLowerCase() === lang.toLowerCase() ? '' : lang,
+                          ),
+                      }))
+                    : []),
+                ]
+          }
+        />
       </Panel>
 
       {showErrorBanner ? (

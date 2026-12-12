@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Box, Text, useInput } from 'ink';
+import { FooterHints, useContentHeight } from '../design/WorkbenchShell.js';
 import { KST_OFFSET_MS } from '../../core/clock.js';
 import type {
   FocusHistoryResult,
@@ -134,6 +135,7 @@ export function FocusScreen({
   onVisitPersonalSpace,
   onBack,
 }: FocusScreenProps) {
+  const contentHeight = useContentHeight(height);
   const tokens = useMemo(() => resolveDesignTokens(theme), [theme]);
   const [tab, setTab] = useState<FocusTab>('status');
   const [goalIdx, setGoalIdx] = useState(0);
@@ -256,8 +258,8 @@ export function FocusScreen({
   }, [actor.memberId, actor.sessionId, focusService, isGuest, refresh, status?.activeSession]);
 
   const noticeRows = notice ? 1 : 0;
-  // Panel title (1) + TabBar (1) + Divider (1) + body marginY (2) + ActionBar (1) + NoticeBanner (0|1)
-  const bodyHeight = Math.max(3, height - 6 - noticeRows);
+  // Panel title (1) + TabBar (1) + Divider (1) + body marginY (2) + NoticeBanner (0|1)
+  const bodyHeight = Math.max(3, contentHeight - 5 - noticeRows);
 
   useInput(
     (input, key) => {
@@ -665,18 +667,17 @@ export function FocusScreen({
           ) : null}
         </Box>
 
-        <Box flexDirection="row" gap={1} overflow="hidden">
-          <ActionButton tokens={tokens} shortcut="Tab/1-3" label="탭" onClick={() => cycleTab(false)} />
-          <ActionButton tokens={tokens} shortcut="r" label="갱신" onClick={handleManualRefresh} />
-          {onBack ? <ActionButton tokens={tokens} shortcut="Esc" label="복귀" onClick={onBack} /> : null}
-          {((tab === 'history' && historyItems.length > 0) || (tab === 'ranking' && ranking.length > 0)) ? (
-            <Box marginLeft={1} flexShrink={1}>
-              <Text color={tokens.ink.ink4} wrap="truncate-end">
-                ↑↓/jk 스크롤
-              </Text>
-            </Box>
-          ) : null}
-        </Box>
+        <FooterHints
+          tokens={tokens}
+          maxWidth={width}
+          hints={[
+            { key: 'Tab/1-3', label: '탭', onClick: () => cycleTab(false) },
+            { key: 'r', label: '갱신', onClick: handleManualRefresh },
+            onBack && { key: 'Esc', label: '복귀', onClick: onBack },
+            ((tab === 'history' && historyItems.length > 0) ||
+              (tab === 'ranking' && ranking.length > 0)) && { key: '↑↓/jk', label: '스크롤' },
+          ]}
+        />
       </Panel>
       {notice ? <NoticeBanner tokens={tokens} tone={notice.tone} message={notice.message} /> : null}
     </Box>

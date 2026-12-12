@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Box, Text, useInput, usePaste, useStdout } from 'ink';
+import { FooterHints, useContentHeight } from '../design/WorkbenchShell.js';
 import { toServiceError } from '../../core/errors.js';
 import {
   ARCHIVED_SPACE_LABEL,
@@ -23,7 +24,6 @@ import {
   computeScrollWindow,
   Divider,
   EmptyState,
-  KeyHintBar,
   KeyValueRow,
   ListRow,
   NoticeBanner,
@@ -302,6 +302,7 @@ export function PersonalSpaceScreen({
     reload();
   }, [spaceIdentifier, mode]);
 
+  const contentHeight = useContentHeight(height);
   const tokens = useMemo(
     () => resolveDesignTokens(theme ?? detail?.personalSpace.colorTheme ?? 'dark'),
     [theme, detail?.personalSpace.colorTheme],
@@ -560,22 +561,20 @@ export function PersonalSpaceScreen({
         overflow="hidden"
       >
         <PreviewPane preview={previewResult} width={Math.min(76, width - 2)} />
-        <Box marginTop={1} gap={2} flexDirection="row">
-          <ActionButton
-            tokens={tokens}
-            shortcut="Enter"
-            label="저장 확정"
-            active
-            tone="accent"
-            onClick={handleSaveProfile}
-          />
-          <ActionButton
-            tokens={tokens}
-            shortcut="Esc/p"
-            label="편집 화면으로 복귀"
-            onClick={() => setSubView('edit-profile')}
-          />
-        </Box>
+        <FooterHints
+          tokens={tokens}
+          maxWidth={width}
+          hints={[
+            {
+              key: 'Enter',
+              label: '저장 확정',
+              active: true,
+              tone: 'accent',
+              onClick: handleSaveProfile,
+            },
+            { key: 'Esc/p', label: '편집 화면으로 복귀', onClick: () => setSubView('edit-profile') },
+          ]}
+        />
       </Box>
     );
   }
@@ -592,8 +591,6 @@ export function PersonalSpaceScreen({
     const editHints: KeyHint[] = [
       { key: 'Ctrl+N', label: '탭 전환' },
       { key: 'Tab', label: '항목 이동' },
-      { key: 'Ctrl+S', label: '저장', onClick: handleSaveProfile },
-      { key: 'Esc', label: '취소', onClick: () => setSubView('browse') },
     ];
 
     return (
@@ -602,7 +599,6 @@ export function PersonalSpaceScreen({
         variant="editorial"
         title="프로필 · 개인 공간 편집"
         subtitle={`@${detail?.member.nickname ?? viewer.nickname}`}
-        rightMeta="Ctrl+N 탭 · Ctrl+S 저장 · Esc 취소"
         focused
         width={width}
         height={height}
@@ -748,38 +744,40 @@ export function PersonalSpaceScreen({
             </>
           )}
 
-          <Box marginTop={1} flexDirection="row" gap={2}>
-            <ActionButton
-              tokens={tokens}
-              label="미리보기"
-              active={activeField === 'preview'}
-              tone="default"
-              onClick={handlePreviewProfile}
-            />
-            <ActionButton
-              tokens={tokens}
-              label="저장"
-              shortcut="Ctrl+S"
-              active={activeField === 'save'}
-              tone="accent"
-              onClick={handleSaveProfile}
-            />
-            <ActionButton
-              tokens={tokens}
-              label="취소"
-              shortcut="Esc"
-              active={activeField === 'cancel'}
-              onClick={() => {
-                setSubView('browse');
-                setError('');
-                setNotice('프로필 편집을 취소했습니다.');
-              }}
-            />
-          </Box>
+          <FooterHints
+            tokens={tokens}
+            maxWidth={width}
+            hints={[
+              ...editHints,
+              {
+                key: '',
+                label: '미리보기',
+                active: activeField === 'preview',
+                tone: 'default',
+                onClick: handlePreviewProfile,
+              },
+              {
+                key: 'Ctrl+S',
+                label: '저장',
+                active: activeField === 'save',
+                tone: 'accent',
+                onClick: handleSaveProfile,
+              },
+              {
+                key: 'Esc',
+                label: '취소',
+                active: activeField === 'cancel',
+                onClick: () => {
+                  setSubView('browse');
+                  setError('');
+                  setNotice('프로필 편집을 취소했습니다.');
+                },
+              },
+            ]}
+          />
 
           {error ? <NoticeBanner tokens={tokens} tone="error" message={error} /> : null}
         </Box>
-        {!isCompact ? <KeyHintBar tokens={tokens} hints={editHints} maxWidth={innerWidth} /> : null}
       </Panel>
     );
   }
@@ -801,7 +799,7 @@ export function PersonalSpaceScreen({
   const hasBanner = Boolean(error || notice);
   const listRows = Math.max(
     3,
-    height - (isArchived ? 0 : profileRows + 1) - 4 - (hasBanner ? 1 : 0),
+    contentHeight - (isArchived ? 0 : profileRows + 1) - 3 - (hasBanner ? 1 : 0),
   );
   const scroll = computeScrollWindow(entries.length, cursor, listRows);
   const visibleEntries = entries.slice(scroll.start, scroll.end);
@@ -838,7 +836,6 @@ export function PersonalSpaceScreen({
           : `@${detail?.member.nickname ?? '...'}의 개인 공간`
       }
       subtitle={isArchived ? '읽기 전용 · 새 글 불가' : tokens.label}
-      rightMeta="Esc 월드 복귀"
       focused
       width={width}
       height={height}
@@ -974,7 +971,6 @@ export function PersonalSpaceScreen({
           <SectionHeader
             tokens={tokens}
             title={subView === 'write-gb' ? '방명록 작성' : '방명록 수정'}
-            meta="Ctrl+S 저장 · Esc 취소"
           />
           <MultilineInput
             value={gbDraft}
@@ -990,26 +986,28 @@ export function PersonalSpaceScreen({
               setError('');
             }}
           />
-          <Box marginTop={1} gap={2} flexDirection="row">
-            <ActionButton
-              tokens={tokens}
-              shortcut="Ctrl+S"
-              label={subView === 'write-gb' ? '방명록 등록' : '수정 저장'}
-              active
-              tone="accent"
-              onClick={handleSubmitGuestbook}
-            />
-            <ActionButton
-              tokens={tokens}
-              shortcut="Esc"
-              label="취소"
-              onClick={() => {
-                setSubView('browse');
-                setEditingEntryId(null);
-                setError('');
-              }}
-            />
-          </Box>
+          <FooterHints
+            tokens={tokens}
+            maxWidth={width}
+            hints={[
+              {
+                key: 'Ctrl+S',
+                label: subView === 'write-gb' ? '방명록 등록' : '수정 저장',
+                active: true,
+                tone: 'accent',
+                onClick: handleSubmitGuestbook,
+              },
+              {
+                key: 'Esc',
+                label: '취소',
+                onClick: () => {
+                  setSubView('browse');
+                  setEditingEntryId(null);
+                  setError('');
+                },
+              },
+            ]}
+          />
         </Box>
       ) : (
         <Box flexDirection="column" flexGrow={1} overflow="hidden">
@@ -1083,7 +1081,9 @@ export function PersonalSpaceScreen({
       ) : notice ? (
         <NoticeBanner tokens={tokens} tone="success" message={notice} />
       ) : null}
-      <KeyHintBar tokens={tokens} hints={footerHints} maxWidth={innerWidth} />
+      {subView === 'browse' && (
+        <FooterHints tokens={tokens} hints={footerHints} maxWidth={innerWidth} />
+      )}
     </Panel>
   );
 }

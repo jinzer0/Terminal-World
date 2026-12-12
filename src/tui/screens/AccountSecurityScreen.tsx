@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Box, Text, useInput, usePaste, useStdout } from 'ink';
+import { FooterHints, useContentHeight } from '../design/WorkbenchShell.js';
 import type { AccountLifecycleService } from '../../core/account-lifecycle-service.js';
 import { toServiceError } from '../../core/errors.js';
 import type { ContentReportRecord, ModerationService } from '../../core/moderation-service.js';
@@ -14,7 +15,6 @@ import {
   computeScrollWindow,
   Divider,
   EmptyState,
-  KeyHintBar,
   KeyValueRow,
   ListRow,
   NoticeBanner,
@@ -176,6 +176,7 @@ export function AccountSecurityScreen({
   onWithdrawn,
   onBack,
 }: AccountSecurityScreenProps) {
+  const contentHeight = useContentHeight(height);
   const t = useMemo(() => resolveTokens(theme, providedTokens), [theme, providedTokens]);
 
   const [tab, setTab] = useState<AccountTab>('password');
@@ -478,14 +479,14 @@ export function AccountSecurityScreen({
   );
 
   const hasBanner = Boolean(errorMessage || statusMessage);
-  const grantListRows = Math.max(3, height - (isCompact ? 11 : 16) - (hasBanner ? 1 : 0));
+  const grantListRows = Math.max(3, contentHeight - (isCompact ? 10 : 15) - (hasBanner ? 1 : 0));
   const grantWindow = computeScrollWindow(grants.length, grantIndex, grantListRows);
   const visibleGrants = grants.slice(grantWindow.start, grantWindow.end);
 
   const selectedReport = reports[reportIndex] ?? null;
   const reportListRows = Math.max(
     3,
-    height - (isCompact ? 7 : 9) - (selectedReport?.resolutionReason ? 1 : 0) - (hasBanner ? 1 : 0),
+    contentHeight - (isCompact ? 6 : 8) - (selectedReport?.resolutionReason ? 1 : 0) - (hasBanner ? 1 : 0),
   );
   const reportWindow = computeScrollWindow(reports.length, reportIndex, reportListRows);
   const visibleReports = reports.slice(reportWindow.start, reportWindow.end);
@@ -523,7 +524,7 @@ export function AccountSecurityScreen({
   footerHints.push({
     key: 'Esc',
     label: focusIdx > 0 ? '탭 바' : '월드 복귀',
-    onClick: () => (focusIdx > 0 ? setFocusIdx(0) : onBack()),
+    onClick: focusIdx > 0 ? () => setFocusIdx(0) : onBack,
   });
 
   return (
@@ -532,7 +533,6 @@ export function AccountSecurityScreen({
       variant="editorial"
       title="계정 · 보안 · 연동 관리"
       subtitle={`@${nickname}`}
-      rightMeta={focusIdx > 0 ? 'Esc 탭 바' : 'Esc 복귀'}
       focused
       width={width}
       height={height}
@@ -960,7 +960,7 @@ export function AccountSecurityScreen({
       ) : statusMessage ? (
         <NoticeBanner tokens={t} tone="success" message={statusMessage} />
       ) : null}
-      <KeyHintBar tokens={t} hints={footerHints} maxWidth={innerWidth} />
+      <FooterHints tokens={t} hints={footerHints} maxWidth={innerWidth} />
     </Panel>
   );
 }
