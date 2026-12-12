@@ -1,3 +1,4 @@
+import { useScreenNavigation } from '../design/ScreenNavigation.js';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Box, Text, useInput } from 'ink';
 import { FooterHints, useContentHeight } from '../design/WorkbenchShell.js';
@@ -396,6 +397,8 @@ export function RecruitmentScreen({
     setWizardStep(clamped);
     setFieldIndex(0);
   }, []);
+
+  useScreenNavigation(confirmCloseOpen || searching || view === 'create');
 
   useInput(
     (input, key) => {

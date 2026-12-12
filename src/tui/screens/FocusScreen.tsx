@@ -1,3 +1,4 @@
+import { useScreenNavigation } from '../design/ScreenNavigation.js';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Box, Text, useInput } from 'ink';
 import { FooterHints, useContentHeight } from '../design/WorkbenchShell.js';
@@ -261,8 +262,11 @@ export function FocusScreen({
   // Panel title (1) + TabBar (1) + Divider (1) + body marginY (2) + NoticeBanner (0|1)
   const bodyHeight = Math.max(3, contentHeight - 5 - noticeRows);
 
+  const railTab = useScreenNavigation();
+
   useInput(
     (input, key) => {
+      if (railTab && key.tab && !key.shift) return;
       if (key.escape) {
         onBack?.();
         return;
@@ -671,7 +675,7 @@ export function FocusScreen({
           tokens={tokens}
           maxWidth={width}
           hints={[
-            { key: 'Tab/1-3', label: '탭', onClick: () => cycleTab(false) },
+            { key: '1-3', label: '탭', onClick: () => cycleTab(false) },
             { key: 'r', label: '갱신', onClick: handleManualRefresh },
             onBack && { key: 'Esc', label: '복귀', onClick: onBack },
             ((tab === 'history' && historyItems.length > 0) ||

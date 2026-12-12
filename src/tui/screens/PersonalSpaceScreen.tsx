@@ -1,3 +1,4 @@
+import { useScreenNavigation } from '../design/ScreenNavigation.js';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Box, Text, useInput, usePaste, useStdout } from 'ink';
 import { FooterHints, useContentHeight } from '../design/WorkbenchShell.js';
@@ -427,6 +428,8 @@ export function PersonalSpaceScreen({
     setError('');
     setSubView('write-gb');
   };
+
+  useScreenNavigation(subView !== 'browse');
 
   useInput(
     (input, key) => {

@@ -1,3 +1,4 @@
+import { useScreenNavigation } from '../design/ScreenNavigation.js';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Box, Text, useInput } from 'ink';
 import { FooterHints, useContentHeight } from '../design/WorkbenchShell.js';
@@ -413,8 +414,14 @@ export function CafeScreen({
     [canDeleteComment, currentMember],
   );
 
+  const railTab = useScreenNavigation(
+    searching || Boolean(confirmAction) ||
+    mode === 'createPost' || mode === 'editPost' || mode === 'createComment',
+  );
+
   useInput(
     (input, key) => {
+      if (railTab && key.tab && !key.shift) return;
       if (mode === 'createPost' || mode === 'editPost') {
         if (key.escape) {
           setMode(mode === 'editPost' ? 'detail' : 'posts');
@@ -689,7 +696,7 @@ export function CafeScreen({
                     ? { key: 'Enter', label: '모집공간', onClick: onOpenRecruitment }
                     : { key: 'Enter', label: '글목록', onClick: () => setMode('posts') },
                   splitBoards && activeBoard?.id === 'recruitment' && onOpenRecruitment &&
-                    { key: 'Tab/→', label: '글목록', onClick: () => setMode('posts') },
+                    { key: '→', label: '글목록', onClick: () => setMode('posts') },
                   { key: 'Esc', label: '복귀', onClick: onBack },
                 ]}
               />
@@ -870,7 +877,7 @@ export function CafeScreen({
           <Panel
             tokens={tokens}
             title={truncateByWidth(detail.title, Math.max(20, width - 30))}
-            rightMeta={`@${detail.authorNickname} · ${detailViewMode === 'preview' ? 'MD' : 'Raw'} · Tab 영역`}
+            rightMeta={`@${detail.authorNickname} · ${detailViewMode === 'preview' ? 'MD' : 'Raw'} · Shift+Tab 영역`}
             focused
             flexGrow={1}
           >
@@ -919,7 +926,7 @@ export function CafeScreen({
               </Box>
               {detail.comments.length > 0 ? (
                 <Text color={tokens.ink.ink4} wrap="truncate-end">
-                  Tab 본문/댓글 · {commentIndex + 1}/{detail.comments.length}
+                  Shift+Tab 본문/댓글 · {commentIndex + 1}/{detail.comments.length}
                 </Text>
               ) : null}
             </Box>

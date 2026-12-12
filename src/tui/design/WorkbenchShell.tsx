@@ -363,7 +363,12 @@ export function WorkbenchShell({
         {/* Bottom Context-Sensitive KeyHint Footer */}
         <KeyHintBar
           tokens={tokens}
-          hints={footerHints}
+          hints={railFocused ? [
+            { key: '↑↓', label: '공간 선택' },
+            { key: 'Enter', label: '이동', onClick: railItems[railCursor]?.onActivate },
+            { key: 'Tab/Esc', label: '화면 복귀' },
+            { key: '?', label: '도움말' },
+          ] : footerHints}
           rightText={footerRight}
           maxWidth={width}
         />

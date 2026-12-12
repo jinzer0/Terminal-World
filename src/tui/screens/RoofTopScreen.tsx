@@ -1,3 +1,4 @@
+import { useScreenNavigation } from '../design/ScreenNavigation.js';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Box, Text, useInput } from 'ink';
 import { FooterHints, useContentHeight } from '../design/WorkbenchShell.js';
@@ -311,8 +312,11 @@ export function RoofTopScreen({
     }
   }, [actor.memberId, chatService, draft, isGuest, reloadMessages]);
 
+  const railTab = useScreenNavigation(composing || Boolean(confirmDeleteId));
+
   useInput(
     (input, key) => {
+      if (railTab && key.tab && !key.shift) return;
       if (confirmDeleteId) {
         if (key.return || input === 'y' || input === 'Y') {
           if (actor.memberId && isAdmin) {

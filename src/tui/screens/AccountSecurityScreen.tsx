@@ -1,3 +1,4 @@
+import { useScreenNavigation } from '../design/ScreenNavigation.js';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Box, Text, useInput, usePaste, useStdout } from 'ink';
 import { FooterHints, useContentHeight } from '../design/WorkbenchShell.js';
@@ -382,8 +383,11 @@ export function AccountSecurityScreen({
     }
   };
 
+  const railTab = useScreenNavigation(modalOpen || activeField !== 'tabs');
+
   useInput(
     (input, key) => {
+      if (railTab && key.tab && !key.shift) return;
       if (modalOpen) return;
 
       if (tab === 'recovery' && issuedRecoveryCode && (input === 'c' || input === 'C') && activeField !== 'recoveryPassword') {
@@ -492,7 +496,7 @@ export function AccountSecurityScreen({
   const visibleReports = reports.slice(reportWindow.start, reportWindow.end);
 
   const footerHints: KeyHint[] = [
-    { key: 'Tab', label: '항목 이동' },
+    { key: railTab ? 'Enter' : 'Tab', label: '항목 이동' },
     { key: '1-5/←→', label: '탭 전환' },
   ];
   if (tab === 'integrations' && activeField === 'grantsList') {

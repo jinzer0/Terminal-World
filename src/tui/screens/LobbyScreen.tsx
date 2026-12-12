@@ -1,3 +1,4 @@
+import { useScreenNavigation } from '../design/ScreenNavigation.js';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Box, Text, useInput } from 'ink';
 import { FooterHints, useContentHeight } from '../design/WorkbenchShell.js';
@@ -214,6 +215,8 @@ export function LobbyScreen({
       setConfirmEndOpen(false);
     }
   }, [currentMember, noticeService, refreshNotices, selectedNotice]);
+
+  useScreenNavigation(confirmEndOpen || mode === 'create' || mode === 'edit');
 
   useInput(
     (input, key) => {

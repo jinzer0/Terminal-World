@@ -1,3 +1,4 @@
+import { useScreenNavigation } from '../design/ScreenNavigation.js';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Box, Text, useInput, usePaste, useStdout } from 'ink';
 import { FooterHints, useContentHeight } from '../design/WorkbenchShell.js';
@@ -703,8 +704,11 @@ export function OssDiscoveryScreen({
     return null;
   }, [selectedDetail]);
 
+  const railTab = useScreenNavigation(Boolean(editingField));
+
   useInput(
     (input, key) => {
+      if (railTab && key.tab && !key.shift) return;
       if (editingField) {
         if (key.escape) {
           setEditingField(null);
