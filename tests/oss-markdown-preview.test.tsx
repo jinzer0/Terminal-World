@@ -4,13 +4,14 @@ import { PassThrough } from 'node:stream';
 import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { createElement } from 'react';
-import { render } from 'ink';
+import { render, renderToString } from 'ink';
 import { FakeClock } from '../src/core/clock.js';
 import { DiscoveryService } from '../src/core/discovery-service.js';
 import { ServiceError } from '../src/core/errors.js';
 import { GitHubClient } from '../src/discovery/github-client.js';
 import { WorldDatabase } from '../src/store/sqlite/database.js';
-import { displayWidth } from '../src/tui/design/tokens.js';
+import { MarkdownLineView } from '../src/tui/components/MarkdownPreview.js';
+import { displayWidth, resolveDesignTokens } from '../src/tui/design/tokens.js';
 import {
   buildRawMarkdownLines,
   formatTableRowText,
@@ -119,6 +120,24 @@ test('Markdown parser: renders GFM headings, checklists, code blocks, CJK tables
   if (raw[1]?.kind === 'raw') {
     assert.equal(raw[1].text, '- [x] ok');
   }
+});
+
+test('Markdown preview preserves the last cell after inline code at the wrap boundary', () => {
+  const tokens = resolveDesignTokens('dark', { noColor: true });
+  const lines = parseMarkdownToLines('한글 `abc` and `xyz`!next', 16);
+  const rendered = lines.map(line =>
+    renderToString(createElement(MarkdownLineView, { line, tokens }), { columns: 16 }),
+  );
+  assert.deepEqual(rendered, ['한글 abc and xyz', '!next']);
+});
+
+test('Markdown parser consumes linked images as badges without swallowing adjacent links', () => {
+  assert.deepEqual(parseInlineSpans('[![CI](img)](url)[![](img)](url) [문서](docs)'), [
+    { kind: 'badge', text: '[IMG: CI]' },
+    { kind: 'badge', text: '[IMG: image]' },
+    { kind: 'text', text: ' ' },
+    { kind: 'link', text: '문서' },
+  ]);
 });
 
 test('DiscoveryService: fetches & caches live README.md (Base64 + ETag 304) and handles 404', async () => {

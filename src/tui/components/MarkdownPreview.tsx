@@ -39,7 +39,7 @@ function renderInlineSpans(spans: readonly InlineSpan[], tokens: SemanticTokens)
             color={tokens.status.warning}
             backgroundColor={tokens.noColor ? undefined : tokens.surface.card}
           >
-            {` ${span.text} `}
+            {span.text}
           </Text>
         );
       case 'link':

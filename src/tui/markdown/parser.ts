@@ -27,8 +27,9 @@ export type RenderedMarkdownLine =
   | { kind: 'table-row'; cells: readonly string[]; colWidths: readonly number[]; header?: boolean; noColor?: boolean }
   | { kind: 'raw'; text: string };
 
+// Match linked images before regular links so the inner ] does not end the label.
 const INLINE_PATTERN =
-  /!\[([^\]]*)\]\(([^)]+)\)|\[([^\]]+)\]\(([^)]+)\)|`([^`]+)`|\*\*([^*]+)\*\*|__([^_]+)__|~~([^~]+)~~|\*([^*]+)\*/g;
+  /\[!\[([^\]]*)\]\([^)]+\)\]\([^)]+\)|!\[([^\]]*)\]\([^)]+\)|\[([^\]]+)\]\(([^)]+)\)|`([^`]+)`|\*\*([^*]+)\*\*|__([^_]+)__|~~([^~]+)~~|\*([^*]+)\*/g;
 
 function cleanHtmlArtifacts(line: string): string {
   // Convert <img ... alt="foo" ...> into markdown-like badge text before stripping remaining tags
@@ -42,32 +43,23 @@ function cleanHtmlArtifacts(line: string): string {
   return out;
 }
 
-export function parseInlineSpans(raw: string, depth = 0): InlineSpan[] {
+export function parseInlineSpans(raw: string): InlineSpan[] {
   const safe = sanitizeDisplayText(cleanHtmlArtifacts(raw));
   if (!safe) return [];
 
   const spans: InlineSpan[] = [];
   let lastIndex = 0;
-  // Fresh per-call RegExp instance so recursive calls never clobber outer lastIndex (prevents OOM infinite loop)
-  const pattern = new RegExp(INLINE_PATTERN.source, 'g');
-  let match: RegExpExecArray | null;
-
-  while ((match = pattern.exec(safe)) !== null) {
+  for (const match of safe.matchAll(INLINE_PATTERN)) {
     if (match.index > lastIndex) {
       spans.push({ kind: 'text', text: safe.slice(lastIndex, match.index) });
     }
     if (match[1] !== undefined || match[2] !== undefined) {
-      const alt = (match[1] ?? '').trim() || 'image';
+      const alt = (match[1] ?? match[2] ?? '').trim() || 'image';
       spans.push({ kind: 'badge', text: `[IMG: ${alt}]` });
     } else if (match[3] !== undefined && match[4] !== undefined) {
       const label = match[3].trim();
       const url = match[4].trim();
-      // For nested badge links like [![CI](img)](url), keep just the label
-      if (depth < 4 && (label.startsWith('![') || label.startsWith('[IMG:'))) {
-        spans.push(...parseInlineSpans(label, depth + 1));
-      } else {
-        spans.push({ kind: 'link', text: label || url });
-      }
+      spans.push({ kind: 'link', text: label || url });
     } else if (match[5] !== undefined) {
       spans.push({ kind: 'code', text: match[5] });
     } else if (match[6] !== undefined || match[7] !== undefined) {
@@ -77,7 +69,7 @@ export function parseInlineSpans(raw: string, depth = 0): InlineSpan[] {
     } else if (match[9] !== undefined) {
       spans.push({ kind: 'italic', text: match[9] });
     }
-    lastIndex = pattern.lastIndex;
+    lastIndex = match.index + match[0].length;
   }
 
   if (lastIndex < safe.length) {
