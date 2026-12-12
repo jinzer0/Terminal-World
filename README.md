@@ -58,6 +58,8 @@ node dist/cli.js --no-mouse   # 마우스 입력 비활성화
 > 로컬 프로토타입의 데이터는 macOS 기준 `~/Library/Application Support/Terminal World/state.json`에 저장됩니다.
 
 ### 다중 사용자 서버 · SSH TUI · 업무 CLI · MCP 실행
+Linux 서버의 자동 재시작과 터널, 로그, 배포 방법은 [systemd 사용자 서비스 운영 가이드](docs/systemd.md)를 참고하세요.
+
 ```bash
 # 1) 통합 서버 기동 (SSH 2222, Bridge 4310, 데이터 ./.terminal-world-data)
 node dist/cli.js serve --ssh-port 2222 --bridge-port 4310 --data-dir ./.terminal-world-data

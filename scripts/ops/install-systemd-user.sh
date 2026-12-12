@@ -21,6 +21,8 @@ OCI_USER="${TW_OCI_USER:-ubuntu}"
 OCI_KEY="${TW_OCI_KEY:-$HOME/.ssh/id_ed25519}"
 REMOTE_BIND_HOST="${TW_REMOTE_BIND_HOST:-0.0.0.0}"
 REMOTE_PORT="${TW_REMOTE_PORT:-2222}"
+MEMORY_MAX="${TW_MEMORY_MAX:-512M}"
+ENABLE_LINGER="${TW_ENABLE_LINGER:-0}"
 DRY_RUN="${TW_DRY_RUN:-0}"
 
 usage() {
@@ -37,6 +39,8 @@ Options:
   --ssh-port <port>          SSH bind port (default: 2222)
   --bridge-host <host>       Local HTTP bridge bind host (default: 127.0.0.1)
   --bridge-port <port>       Local HTTP bridge bind port (default: 4310)
+  --memory-max <size>        Server memory cap in bytes or K/M/G/T (default: 512M)
+  --enable-linger            Keep the user manager running after logout and at boot
   --unit-dir <path>          systemd --user unit output directory
   --with-tunnel              Also render/install terminal-world-oci-tunnel.service
   --oci-host <host>          OCI bastion/relay host (required with --with-tunnel)
@@ -44,7 +48,7 @@ Options:
   --oci-key <path>           SSH private key for OCI tunnel (default: ~/.ssh/id_ed25519)
   --remote-bind-host <host>  Remote tunnel bind address on OCI host (default: 0.0.0.0)
   --remote-port <port>       Remote tunnel port on OCI host (default: 2222)
-  --dry-run                  Render unit files into --unit-dir without running systemctl
+  --dry-run                  Write units only, skipping loginctl and systemctl
   -h, --help                 Show this help message
 EOF
 }
@@ -119,6 +123,19 @@ while [[ $# -gt 0 ]]; do
       ;;
     --bridge-port=*)
       BRIDGE_PORT="${1#*=}"
+      shift
+      ;;
+    --memory-max)
+      require_value "$@"
+      MEMORY_MAX="$2"
+      shift 2
+      ;;
+    --memory-max=*)
+      MEMORY_MAX="${1#*=}"
+      shift
+      ;;
+    --enable-linger)
+      ENABLE_LINGER=1
       shift
       ;;
     --unit-dir)
@@ -204,6 +221,11 @@ if [[ "$WITH_TUNNEL" == "1" && -z "$OCI_HOST" ]]; then
   exit 1
 fi
 
+if [[ ! "$MEMORY_MAX" =~ ^[1-9][0-9]*[KMGT]?$ ]]; then
+  echo "Error: --memory-max must be a positive integer with optional K/M/G/T suffix" >&2
+  exit 1
+fi
+
 SERVER_TEMPLATE="$SCRIPT_DIR/terminal-world-server.service"
 TUNNEL_TEMPLATE="$SCRIPT_DIR/terminal-world-oci-tunnel.service"
 
@@ -225,6 +247,7 @@ render_template() {
 
   content="${content//__TW_APP_DIR__/$APP_DIR}"
   content="${content//__TW_DATA_DIR__/$DATA_DIR}"
+  content="${content//__TW_MEMORY_MAX__/$MEMORY_MAX}"
   content="${content//__TW_NODE_BIN__/$NODE_BIN}"
   content="${content//__TW_SSH_HOST__/$SSH_HOST}"
   content="${content//__TW_SSH_PORT__/$SSH_PORT}"
@@ -269,10 +292,15 @@ if ! command -v systemctl >/dev/null 2>&1; then
   exit 1
 fi
 
+if [[ "$ENABLE_LINGER" == "1" ]]; then
+  loginctl enable-linger "$(id -un)"
+fi
+
 mkdir -p "$DATA_DIR"
 systemctl --user daemon-reload
 systemctl --user enable --now "${UNITS_TO_ENABLE[@]}"
 
 echo "Enabled and started: ${UNITS_TO_ENABLE[*]}"
-echo "Reminder: to keep user services running after logout, run:"
-echo "  sudo loginctl enable-linger \"${USER:-$(id -un)}\""
+if [[ "$ENABLE_LINGER" != "1" ]]; then
+  echo "To keep user services running after logout, run: sudo loginctl enable-linger $(id -un)"
+fi
