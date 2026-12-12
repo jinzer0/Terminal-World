@@ -2210,7 +2210,8 @@ export class DiscoveryService {
       repoMap.set(r.full_name, this.buildRepoView(r));
     }
 
-    const lang = options.language?.trim().toLowerCase();
+    // GitHub already filtered these exact PR IDs, even when local repo metadata is missing.
+    const lang = filter.prIds === undefined ? options.language?.trim().toLowerCase() : undefined;
     const topic = options.topic?.trim().toLowerCase();
     const q = options.query?.trim().toLowerCase();
 

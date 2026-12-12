@@ -740,3 +740,49 @@ test('OssDiscoveryScreen: renders two tabs, opens issue detail with demo AI badg
     await mock.close();
   }
 });
+
+test('PR language search trusts exact GitHub results for unknown repos but filters local fallback', async () => {
+  const mock = await startMockGitHubServer(req => {
+    if (!req.qParam.includes('language:Rust')) return { status: 503 };
+    if (req.headers['if-none-match'] === '"rust"') return { status: 304 };
+    return {
+      status: 200,
+      headers: { etag: '"rust"' },
+      body: {
+        items: [{
+          number: 17,
+          title: 'Update parser',
+          repository_url: 'https://api.github.com/repos/acme/parser',
+          pull_request: {},
+        }],
+      },
+    };
+  });
+  const db = new WorldDatabase({ dbPath: ':memory:' });
+  try {
+    const service = new DiscoveryService(db, {
+      githubClient: new GitHubClient({ baseUrl: mock.baseUrl }),
+      autoSeed: false,
+    });
+    const options = { language: 'Rust' };
+    const live = await service.searchPullRequests(options);
+    assert.deepEqual(live.items.map(pr => pr.id), ['acme/parser#17']);
+    assert.equal(live.items[0]?.repo?.language, null);
+
+    const cached = await service.searchPullRequests(options);
+    assert.deepEqual(cached.items.map(pr => pr.id), ['acme/parser#17']);
+    assert.equal(mock.requests.length, 1);
+
+    const refreshed = await service.searchPullRequests({ ...options, forceRefresh: true });
+    assert.equal(mock.requests[1]?.headers['if-none-match'], '"rust"');
+    assert.deepEqual(refreshed.items.map(pr => pr.id), ['acme/parser#17']);
+    assert.equal(refreshed.stale, false);
+
+    await assert.rejects(service.searchPullRequests({ language: 'Python' }), {
+      code: 'EXTERNAL_UNAVAILABLE',
+    });
+  } finally {
+    db.close();
+    await mock.close();
+  }
+});
