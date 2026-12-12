@@ -1,10 +1,13 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 HOST="${TW_SSH_HOST:-127.0.0.1}"
 SSH_PORT="${TW_SSH_PORT:-2222}"
 BRIDGE_PORT="${TW_BRIDGE_PORT:-4310}"
 LOCAL_PORT_ONLY=0
+
+source "$SCRIPT_DIR/mcp-options.sh"
 
 usage() {
   cat <<'EOF'
@@ -17,6 +20,9 @@ Options:
   --local-port <port>   SSH port to probe locally (default: 2222)
   --ssh-port <port>     Alias for --local-port
   --bridge-port <port>  Local bridge port to probe (default: 4310)
+  --mcp-http            Probe the optional MCP HTTP endpoint
+  --mcp-host <host>     MCP HTTP host (default: 127.0.0.1)
+  --mcp-port <port>     MCP HTTP port (default: 4311)
   -h, --help            Show this help message
 EOF
 }
@@ -50,6 +56,28 @@ while [[ $# -gt 0 ]]; do
       LOCAL_PORT_ONLY=1
       shift
       ;;
+    --mcp-http)
+      MCP_HTTP=1
+      shift
+      ;;
+    --mcp-host)
+      require_value "$@"
+      MCP_HOST="$2"
+      shift 2
+      ;;
+    --mcp-host=*)
+      MCP_HOST="${1#*=}"
+      shift
+      ;;
+    --mcp-port)
+      require_value "$@"
+      MCP_PORT="$2"
+      shift 2
+      ;;
+    --mcp-port=*)
+      MCP_PORT="${1#*=}"
+      shift
+      ;;
     --bridge-port)
       require_value "$@"
       BRIDGE_PORT="$2"
@@ -70,6 +98,8 @@ while [[ $# -gt 0 ]]; do
       ;;
   esac
 done
+
+validate_mcp_options
 
 check_tcp_port() {
   local label="$1"
@@ -135,4 +165,32 @@ if [[ "$LOCAL_PORT_ONLY" == "1" ]] || ! command -v systemctl >/dev/null 2>&1; th
   echo "[local ports]"
   check_tcp_port "SSH TUI" "$HOST" "$SSH_PORT"
   check_tcp_port "HTTP Bridge" "$HOST" "$BRIDGE_PORT"
+fi
+
+if [[ "$MCP_HTTP" == "1" ]]; then
+  case "$MCP_HOST" in
+    0.0.0.0) MCP_HOST=127.0.0.1 ;;
+    ::) MCP_HOST=::1 ;;
+  esac
+  if [[ "$MCP_HOST" == *:* ]]; then
+    MCP_HOST="[$MCP_HOST]"
+  fi
+  url="http://$MCP_HOST:$MCP_PORT/mcp"
+  # GET without a session exercises the endpoint without allocating a new session.
+  if node --input-type=module - "$url" <<'NODE'
+try {
+  const response = await fetch(process.argv[2], { signal: AbortSignal.timeout(3000), redirect: 'error' });
+  const body = await response.json();
+  if (response.status !== 400 || body.jsonrpc !== '2.0' || body.error?.code !== -32000 ||
+      !body.error.message.includes('Mcp-Session-Id')) process.exitCode = 1;
+} catch {
+  process.exitCode = 1;
+}
+NODE
+  then
+    echo "  MCP HTTP ($url): HEALTHY"
+  else
+    echo "  MCP HTTP ($url): UNHEALTHY" >&2
+    exit 1
+  fi
 fi

@@ -36,8 +36,66 @@ journalctl --user -u terminal-world-server.service -u terminal-world-oci-tunnel.
 
 `scripts/ops/deploy.sh`는 현재 브랜치에서 `git pull --ff-only`와 `npm run build`가 성공하면 서버만 재시작하고 활성 상태를 확인한다. 의존성이 변경되면 먼저 해당 버전을 내려받아 `npm ci`로 갱신한다. 배포 후 위의 포트와 접속 확인을 반복한다.
 
-유닛 옵션을 바꿀 때는 설치 명령을 다시 실행한 뒤 변경된 유닛을 명시적으로 재시작한다. 수동 실행으로 되돌리려면 먼저 터널과 서버를 중지하고 자동 시작을 해제한다. 터널을 설치하지 않았다면 해당 유닛은 생략한다.
+설치 명령을 다시 실행하면 지정한 유닛이 모두 재시작되어 연결이 끊길 수 있다. 기존 설정을 유지하려면 이전 옵션도 함께 전달한다. 수동 실행으로 되돌리려면 먼저 터널과 서버를 중지하고 자동 시작을 해제한다. 터널을 설치하지 않았다면 해당 유닛은 생략한다.
 
 ```bash
 systemctl --user disable --now terminal-world-oci-tunnel.service terminal-world-server.service
 ```
+
+## 원격 MCP 연결 (선택)
+
+내장 SSH TUI는 포트 포워딩(`ssh -L`)을 지원하지 않는다. 원격 MCP 클라이언트는 HTTPS로 Streamable HTTP 엔드포인트에 연결한다. 기본값은 MCP HTTP 비활성이며 호스트나 포트만 바꿔도 켜지지 않는다.
+
+서버와 프록시가 같은 호스트에서 실행되는 경우 다음처럼 루프백에 바인딩한다. 앞서 사용한 Bash 배열 `options`를 유지한다.
+
+```bash
+mcp=(--mcp-http --mcp-host 127.0.0.1 --mcp-port 4311)
+scripts/ops/install-systemd-user.sh "${options[@]}" "${mcp[@]}"
+scripts/ops/status.sh --ssh-port 2223 --bridge-port 4310 "${mcp[@]}"
+```
+
+두 스크립트에 같은 옵션을 전달하거나 `TW_MCP_HTTP=1`, `TW_MCP_HOST`(기본 `127.0.0.1`), `TW_MCP_PORT`(기본 `4311`)를 설정한다. 명령행 값이 우선한다. 직접 실행할 때는 `node dist/cli.js serve --mcp-http --mcp-host 127.0.0.1 --mcp-port 4311`을 사용한다. IPv6 주소는 대괄호 없이 입력한다.
+
+### HTTPS 프록시
+
+`mcp.example.com`을 프록시를 가리키는 실제 도메인으로 교체한다. 외부에는 HTTPS `/mcp`만 제공하고 Bridge와 MCP의 평문 포트는 공개하지 않는다. 프록시가 별도 릴레이에 있다면 사설망 또는 별도의 보안 터널로 MCP에 연결하고 프록시만 접근하도록 제한한다. 위의 OCI 터널은 SSH TUI만 전달한다.
+
+다음 중 하나를 사용한다. GET, POST, DELETE 및 `Authorization`, `Mcp-Session-Id`, `MCP-Protocol-Version` 헤더를 그대로 전달하고 SSE 응답 버퍼링을 끈다.
+
+[Caddy 설정](https://caddyserver.com/docs/caddyfile/directives/reverse_proxy) 예시
+
+```caddyfile
+mcp.example.com {
+    handle /mcp {
+        reverse_proxy 127.0.0.1:4311 {
+            flush_interval -1
+        }
+    }
+    handle {
+        respond 404
+    }
+}
+```
+
+[Nginx 설정](https://nginx.org/en/docs/http/ngx_http_proxy_module.html) 예시 (인증서와 키 경로를 실제 값으로 바꾼다)
+
+```nginx
+server {
+    listen 443 ssl;
+    server_name mcp.example.com;
+    ssl_certificate /etc/letsencrypt/live/mcp.example.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/mcp.example.com/privkey.pem;
+
+    location = /mcp {
+        proxy_pass http://127.0.0.1:4311;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_buffering off;
+        proxy_cache off;
+        proxy_read_timeout 1h;
+    }
+    location / { return 404; }
+}
+```
+
+설정을 검증하고 프록시를 다시 로드한 뒤 외부에서 `curl -i https://mcp.example.com/mcp`로 확인한다. 세션 없는 GET의 정상 응답은 HTTP 400과 JSON-RPC 오류 코드 `-32000`, `Mcp-Session-Id` 필수 메시지다. `status.sh --mcp-http`는 이 응답을 로컬에서 확인하며 실패하면 `UNHEALTHY`를 출력하고 종료 코드 1을 반환한다. 마지막으로 클라이언트에 `https://mcp.example.com/mcp`를 등록하고 도구 목록을 조회한다.

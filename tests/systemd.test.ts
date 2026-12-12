@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -28,6 +28,7 @@ echo "${name} $*" >> "$LOG"
     commands: () => readFileSync(log, 'utf8'),
     unit: (name: string) => readFileSync(join(dir, `terminal-world-${name}.service`), 'utf8'),
     install: (...args: string[]) => run('install-systemd-user.sh', ...args),
+    status: (...args: string[]) => run('status.sh', ...args).toString(),
     deploy: () => run('deploy.sh'),
   };
 }
@@ -55,7 +56,8 @@ test('installer enables linger on request before starting services', (t) => {
   assert.equal(f.commands(), [
     `loginctl enable-linger ${execFileSync('id', ['-un'], { encoding: 'utf8' }).trim()}`,
     'systemctl --user daemon-reload',
-    'systemctl --user enable --now terminal-world-server.service',
+    'systemctl --user enable terminal-world-server.service',
+    'systemctl --user restart terminal-world-server.service',
     '',
   ].join('\n'));
 });
@@ -71,4 +73,42 @@ test('deploy restarts only after a successful pull and build', (t) => {
   assert.equal(f.commands(), build + build +
     'systemctl --user restart terminal-world-server.service\n' +
     'systemctl --user is-active terminal-world-server.service\n');
+});
+
+test('MCP HTTP is opt-in and reinstallation applies changed bind settings', (t) => {
+  const f = fixture(t);
+  f.install('--mcp-port', '4567');
+  assert.doesNotMatch(f.unit('server'), /--mcp-/);
+  assert.doesNotMatch(f.status(), /MCP HTTP/);
+  f.install('--mcp-http');
+  assert.match(f.unit('server'), /--mcp-http --mcp-host 127\.0\.0\.1 --mcp-port 4311$/m);
+  Object.assign(f.env, { TW_MCP_HTTP: '1', TW_MCP_HOST: '::1', TW_MCP_PORT: '4789' });
+  f.install();
+  assert.match(f.unit('server'), /--mcp-http --mcp-host ::1 --mcp-port 4789$/m);
+  f.install('--mcp-host=localhost', '--mcp-port', '4567');
+  assert.match(f.unit('server'), /--mcp-http --mcp-host localhost --mcp-port 4567$/m);
+  assert.equal(f.commands().match(/restart terminal-world-server.service/g)?.length, 4);
+  assert.throws(() => f.install('--mcp-host', 'localhost --no-ssh'), /--mcp-host must/);
+  assert.throws(() => f.install('--mcp-port=65536'), /--mcp-port must/);
+});
+
+test('status distinguishes the serve MCP endpoint from the bridge', { timeout: 15000 }, async (t) => {
+  const f = fixture(t);
+  const server = spawn(process.execPath, [
+    resolve(import.meta.dirname, '../src/cli.js'), 'serve', '--data-dir', f.env.HOME,
+    '--no-ssh', '--bridge-port', '0', '--mcp-http', '--mcp-host', 'localhost', '--mcp-port', '0',
+  ], { env: f.env, timeout: 12000 });
+  t.after(() => { server.kill(); });
+  let output = '';
+  let errors = '';
+  server.stderr.on('data', data => { errors += data; });
+  for await (const chunk of server.stdout) {
+    output += chunk;
+    if (output.includes('/mcp')) break;
+  }
+  const port = output.match(/MCP HTTP: http:\/\/localhost:(\d+)\/mcp/)?.[1];
+  const bridge = output.match(/Bridge +: http:\/\/127\.0\.0\.1:(\d+)/)?.[1];
+  assert.ok(port && bridge, output + errors);
+  assert.match(f.status('--mcp-http', '--mcp-host', 'localhost', '--mcp-port=' + port), /MCP HTTP .*: HEALTHY/);
+  assert.throws(() => f.status('--mcp-http', '--mcp-port', bridge), /MCP HTTP .*: UNHEALTHY/);
 });
