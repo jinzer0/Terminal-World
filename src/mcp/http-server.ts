@@ -79,6 +79,7 @@ export async function startMcpHttpServer(
   options: McpHttpServerOptions,
 ): Promise<RunningMcpHttpServer> {
   const host = options.host ?? '127.0.0.1';
+  const urlHost = host.includes(':') ? `[${host}]` : host;
   const requestedPort = options.port ?? 4311;
   const endpointPath = options.path ?? '/mcp';
 
@@ -88,7 +89,7 @@ export async function startMcpHttpServer(
   const handleRequest = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     const bearerToken = extractBearerToken(req);
     return await requestBearerStorage.run(bearerToken, async () => {
-      const url = new URL(req.url ?? '/', `http://${req.headers.host ?? `${host}:${requestedPort}`}`);
+      const url = new URL(req.url ?? '/', `http://${req.headers.host ?? `${urlHost}:${requestedPort}`}`);
       if (url.pathname !== endpointPath) {
         writeJsonRpcError(res, 404, -32001, `Unknown MCP path: ${url.pathname}`);
         return;
@@ -202,7 +203,7 @@ export async function startMcpHttpServer(
 
   const addr = server.address();
   const actualPort = typeof addr === 'object' && addr ? addr.port : requestedPort;
-  const mcpUrl = `http://${host}:${actualPort}${endpointPath}`;
+  const mcpUrl = `http://${urlHost}:${actualPort}${endpointPath}`;
 
   return {
     server,

@@ -1,7 +1,7 @@
-import type { ReactNode } from 'react';
+import { createContext, useContext, useLayoutEffect, useMemo, useState, type ReactNode } from 'react';
 import { Box, Text } from 'ink';
 import { ClickableBox } from './pointer.js';
-import { KeyHintBar, NoticeBanner, type KeyHint } from './primitives.js';
+import { KeyHintBar, NoticeBanner, type KeyHint, type KeyHintBarProps } from './primitives.js';
 import {
   displayWidth,
   GLYPHS,
@@ -10,6 +10,33 @@ import {
   truncateByWidth,
   type SemanticTokens,
 } from './tokens.js';
+
+const FooterContext = createContext<((hints: readonly KeyHint[] | null) => void) | null>(null);
+
+/** Standalone screens must reserve a row for their inline footer. */
+export function useContentHeight(height: number): number {
+  return useContext(FooterContext) ? height : height - 1;
+}
+
+type FooterHintsProps = Omit<KeyHintBarProps, 'hints' | 'rightText'> & {
+  hints: readonly (KeyHint | false | null | undefined)[];
+};
+
+/** Publish the current view's actions to the shell, or render inline when used standalone. */
+export function FooterHints({ hints, ...props }: FooterHintsProps) {
+  const publish = useContext(FooterContext);
+  const visible = useMemo(
+    () => hints.filter((hint): hint is KeyHint => Boolean(hint)),
+    [hints],
+  );
+  useLayoutEffect(() => {
+    if (!publish) return;
+    publish(visible);
+    return () => publish(null);
+  }, [publish, visible]);
+
+  return publish ? null : <KeyHintBar {...props} hints={visible} />;
+}
 
 export interface RailNavItem {
   id: string;
@@ -113,6 +140,18 @@ export function WorkbenchShell({
   overlay,
   children,
 }: WorkbenchShellProps) {
+  const [screenHints, setScreenHints] = useState<readonly KeyHint[] | null>(null);
+  // Local shortcuts take precedence. Keep distinct global actions clickable
+  // without advertising an overridden key (e.g. Esc returns to a list).
+  const footerHints = [...(screenHints ?? [])];
+  for (const hint of keyHints) {
+    if (hint.onClick && screenHints?.some(local => local.onClick === hint.onClick)) continue;
+    if (screenHints?.some(local => local.key.split('/').includes(hint.key))) {
+      if (hint.onClick) footerHints.push({ ...hint, key: '' });
+    } else {
+      footerHints.push(hint);
+    }
+  }
   const bp = resolveBreakpoint(width);
   const bodyWidth = Math.min(width, LAYOUT.maxContentWidth);
   const showRail = railVisible && bp !== 'narrow';
@@ -290,7 +329,7 @@ export function WorkbenchShell({
               backgroundColor={tokens.surface.canvas}
               overflow="hidden"
             >
-              {children}
+              <FooterContext.Provider value={setScreenHints}>{children}</FooterContext.Provider>
             </Box>
 
             {showInspector ? (
@@ -324,7 +363,12 @@ export function WorkbenchShell({
         {/* Bottom Context-Sensitive KeyHint Footer */}
         <KeyHintBar
           tokens={tokens}
-          hints={keyHints}
+          hints={railFocused ? [
+            { key: '↑↓', label: '공간 선택' },
+            { key: 'Enter', label: '이동', onClick: railItems[railCursor]?.onActivate },
+            { key: 'Tab/Esc', label: '화면 복귀' },
+            { key: '?', label: '도움말' },
+          ] : footerHints}
           rightText={footerRight}
           maxWidth={width}
         />

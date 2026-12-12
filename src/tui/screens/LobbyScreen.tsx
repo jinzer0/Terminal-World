@@ -1,5 +1,7 @@
+import { useScreenNavigation } from '../design/ScreenNavigation.js';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Box, Text, useInput } from 'ink';
+import { FooterHints, useContentHeight } from '../design/WorkbenchShell.js';
 import type { MemberRecord } from '../../core/auth-service.js';
 import { ServiceError } from '../../core/errors.js';
 import type { NoticeRecord, NoticeService } from '../../core/notice-service.js';
@@ -10,7 +12,6 @@ import { TextInput } from '../components/TextInput.js';
 import { formatKstShort, wrapLinesByWidth } from '../design/format.js';
 import { ClickableBox, ModalBackdrop } from '../design/pointer.js';
 import {
-  ActionButton,
   computeScrollWindow,
   Divider,
   EmptyState,
@@ -66,6 +67,7 @@ export function LobbyScreen({
   onVisitPersonalSpace,
   onBack,
 }: LobbyScreenProps) {
+  const contentHeight = useContentHeight(height);
   const tokens = useMemo(() => resolveDesignTokens(theme), [theme]);
   const [mode, setMode] = useState<LobbyMode>('list');
   const [notices, setNotices] = useState<NoticeRecord[]>(() => {
@@ -109,14 +111,14 @@ export function LobbyScreen({
 
   const isAdmin = currentMember?.role === 'admin';
   const hasBanner = Boolean(errorMessage || statusMessage);
-  const mainHeight = Math.max(8, height - 2 - (hasBanner ? 1 : 0));
+  const mainHeight = Math.max(8, contentHeight - 2 - (hasBanner ? 1 : 0));
   const splitMode = width >= LAYOUT.splitThreshold && mode === 'list';
   const listWidth = splitMode ? Math.floor(width * 0.52) : width;
-  const listVisibleCount = Math.max(3, mainHeight - 3);
+  const listVisibleCount = Math.max(3, mainHeight - 1);
   const noticeWindow = computeScrollWindow(notices.length, selectedIndex, listVisibleCount);
 
   const detailReadingWidth = Math.min(LAYOUT.maxReadingWidth, Math.max(20, width - 4));
-  const detailBodyHeight = Math.max(3, mainHeight - 5);
+  const detailBodyHeight = Math.max(3, mainHeight - 3);
   const detailMdLines = useMemo(() => {
     if (!selectedNotice) return [];
     return detailViewMode === 'raw'
@@ -213,6 +215,8 @@ export function LobbyScreen({
       setConfirmEndOpen(false);
     }
   }, [currentMember, noticeService, refreshNotices, selectedNotice]);
+
+  useScreenNavigation(confirmEndOpen || mode === 'create' || mode === 'edit');
 
   useInput(
     (input, key) => {
@@ -349,7 +353,7 @@ export function LobbyScreen({
       ? previewLines.slice(0, Math.max(1, previewBodyHeight - 1))
       : previewLines;
 
-  const formBodyHeight = Math.max(4, mainHeight - 7);
+  const formBodyHeight = Math.max(4, mainHeight - 5);
   const formInnerWidth = Math.max(24, width - 4);
 
   return (
@@ -468,32 +472,27 @@ export function LobbyScreen({
                   })
                 )}
               </ClickableBox>
-              <Box marginTop={1} flexDirection="row" gap={1} overflow="hidden">
-                <ActionButton
-                  tokens={tokens}
-                  shortcut="a"
-                  label={includeEnded ? '게시중만' : '종료포함'}
-                  onClick={() => setIncludeEnded(prev => !prev)}
-                />
-                <ActionButton
-                  tokens={tokens}
-                  shortcut="r"
-                  label="새로고침"
-                  onClick={() => {
-                    refreshNotices();
-                    setStatusMessage('공지 목록을 새로고침했어요.');
-                  }}
-                />
-                {isAdmin ? (
-                  <ActionButton
-                    tokens={tokens}
-                    shortcut="n"
-                    label="새 공지"
-                    onClick={openCreateForm}
-                  />
-                ) : null}
-                <ActionButton tokens={tokens} shortcut="Esc" label="복귀" onClick={onBack} />
-              </Box>
+              <FooterHints
+                tokens={tokens}
+                maxWidth={width}
+                hints={[
+                  {
+                    key: 'a',
+                    label: includeEnded ? '게시중만' : '종료포함',
+                    onClick: () => setIncludeEnded(prev => !prev),
+                  },
+                  {
+                    key: 'r',
+                    label: '새로고침',
+                    onClick: () => {
+                      refreshNotices();
+                      setStatusMessage('공지 목록을 새로고침했어요.');
+                    },
+                  },
+                  isAdmin && { key: 'n', label: '새 공지', onClick: openCreateForm },
+                  { key: 'Esc', label: '복귀', onClick: onBack },
+                ]}
+              />
             </Panel>
 
             {splitMode && (
@@ -573,43 +572,42 @@ export function LobbyScreen({
                   <MarkdownLineView key={clampedDetailScroll + idx} line={line} tokens={tokens} />
                 ))}
             </ClickableBox>
-            <Box marginTop={1} flexDirection="row" gap={1} overflow="hidden">
-              <ActionButton
-                tokens={tokens}
-                shortcut="v"
-                label={detailViewMode === 'preview' ? 'Raw MD' : 'MD Preview'}
-                onClick={() => {
-                  setDetailViewMode(prev => (prev === 'preview' ? 'raw' : 'preview'));
-                  setDetailScrollOffset(0);
-                }}
-              />
-              {isAdmin && currentMember ? (
-                <ActionButton
-                  tokens={tokens}
-                  shortcut="e"
-                  label="수정"
-                  onClick={() => openEditForm(selectedNotice)}
-                />
-              ) : null}
-              {isAdmin && currentMember && selectedNotice.publicationState === 'published' ? (
-                <ActionButton
-                  tokens={tokens}
-                  shortcut="x"
-                  label="게시 종료"
-                  tone="danger"
-                  onClick={() => setConfirmEndOpen(true)}
-                />
-              ) : null}
-              <ActionButton
-                tokens={tokens}
-                shortcut="Esc"
-                label="목록으로"
-                onClick={() => {
-                  setMode('list');
-                  setErrorMessage('');
-                }}
-              />
-            </Box>
+            <FooterHints
+              tokens={tokens}
+              maxWidth={width}
+              hints={[
+                {
+                  key: 'v',
+                  label: detailViewMode === 'preview' ? 'Raw MD' : 'MD Preview',
+                  onClick: () => {
+                    setDetailViewMode(prev => (prev === 'preview' ? 'raw' : 'preview'));
+                    setDetailScrollOffset(0);
+                  },
+                },
+                isAdmin &&
+                  currentMember && {
+                    key: 'e',
+                    label: '수정',
+                    onClick: () => openEditForm(selectedNotice),
+                  },
+                isAdmin &&
+                  currentMember &&
+                  selectedNotice.publicationState === 'published' && {
+                    key: 'x',
+                    label: '게시 종료',
+                    tone: 'danger',
+                    onClick: () => setConfirmEndOpen(true),
+                  },
+                {
+                  key: 'Esc',
+                  label: '목록으로',
+                  onClick: () => {
+                    setMode('list');
+                    setErrorMessage('');
+                  },
+                },
+              ]}
+            />
           </Panel>
         )}
 
@@ -654,31 +652,26 @@ export function LobbyScreen({
                 onFocus={() => setFormField('body')}
               />
             </Box>
-            <Box marginTop={1} flexDirection="row" gap={1} overflow="hidden">
-              <ActionButton
-                tokens={tokens}
-                shortcut="Tab"
-                label="필드 전환"
-                onClick={() => setFormField(prev => (prev === 'title' ? 'body' : 'title'))}
-              />
-              <ActionButton
-                tokens={tokens}
-                shortcut="Ctrl+S"
-                label="저장"
-                tone="accent"
-                active
-                onClick={saveNoticeForm}
-              />
-              <ActionButton
-                tokens={tokens}
-                shortcut="Esc"
-                label="취소"
-                onClick={() => {
-                  setMode(selectedNotice && mode === 'edit' ? 'detail' : 'list');
-                  setErrorMessage('');
-                }}
-              />
-            </Box>
+            <FooterHints
+              tokens={tokens}
+              maxWidth={width}
+              hints={[
+                {
+                  key: 'Tab',
+                  label: '필드 전환',
+                  onClick: () => setFormField(prev => (prev === 'title' ? 'body' : 'title')),
+                },
+                { key: 'Ctrl+S', label: '저장', active: true, tone: 'accent', onClick: saveNoticeForm },
+                {
+                  key: 'Esc',
+                  label: '취소',
+                  onClick: () => {
+                    setMode(selectedNotice && mode === 'edit' ? 'detail' : 'list');
+                    setErrorMessage('');
+                  },
+                },
+              ]}
+            />
           </Panel>
         )}
       </Box>

@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -119,6 +121,27 @@ test('MCP config helper formats codex, codex-toml, and claude-json for stdio and
   assert.deepEqual(claudeJson.mcpServers['terminal-world']!.args.slice(0, 2), ['/opt/tw/dist/cli.js', 'mcp']);
 
   assert.ok(buildMcpHelpText().includes('terminal-world mcp config'));
+  assert.ok(buildMcpHelpText().includes('--node-path <path>'));
+});
+
+test('MCP config quotes the Node executable for stdio and ignores it for HTTP', () => {
+  const nodePath = '/opt/Node "24"/bin/node';
+  const command = formatMcpConfig({ nodePath });
+  assert.ok(command.startsWith(`codex mcp add terminal-world -- '${nodePath}' `));
+  const toml = formatMcpConfig({ format: 'codex-toml', nodePath });
+  assert.ok(toml.includes(String.raw`command = "/opt/Node \"24\"/bin/node"`));
+  for (const format of ['codex', 'codex-toml', 'claude-json'] as const) {
+    assert.equal(formatMcpConfig({ format, http: true, nodePath }), formatMcpConfig({ format, http: true }));
+  }
+});
+
+test('mcp config CLI forwards --node-path to the Claude stdio command', () => {
+  const cli = fileURLToPath(new URL('../src/cli.js', import.meta.url));
+  const nodePath = '/opt/Node 24/bin/node';
+  const output = execFileSync(process.execPath, [
+    cli, 'mcp', 'config', '--format', 'claude-json', '--node-path', nodePath,
+  ], { encoding: 'utf8' });
+  assert.equal(JSON.parse(output).mcpServers['terminal-world'].command, nodePath);
 });
 
 test('CLI enhancements: per-subcommand --help, human output formatting, stdin pipe body, and OSS README/PR', async () => {

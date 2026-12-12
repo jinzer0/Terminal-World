@@ -459,6 +459,12 @@ CREATE INDEX IF NOT EXISTS idx_external_prs_repo
   ON external_pull_requests(repo_full_name, recent_activity_at DESC);
 `,
   },
+  {
+    version: 4,
+    name: '004_pr_detail_checked_at',
+    // Existing checked_at values may come from a list refresh. Revalidate on first detail read.
+    sql: 'ALTER TABLE external_pull_requests ADD COLUMN detail_checked_at TEXT;',
+  },
 ];
 
 export function applyMigrations(db: DatabaseSync): void {

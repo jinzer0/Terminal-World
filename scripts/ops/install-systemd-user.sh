@@ -21,7 +21,11 @@ OCI_USER="${TW_OCI_USER:-ubuntu}"
 OCI_KEY="${TW_OCI_KEY:-$HOME/.ssh/id_ed25519}"
 REMOTE_BIND_HOST="${TW_REMOTE_BIND_HOST:-0.0.0.0}"
 REMOTE_PORT="${TW_REMOTE_PORT:-2222}"
+MEMORY_MAX="${TW_MEMORY_MAX:-512M}"
+ENABLE_LINGER="${TW_ENABLE_LINGER:-0}"
 DRY_RUN="${TW_DRY_RUN:-0}"
+
+source "$SCRIPT_DIR/mcp-options.sh"
 
 usage() {
   cat <<'EOF'
@@ -37,6 +41,11 @@ Options:
   --ssh-port <port>          SSH bind port (default: 2222)
   --bridge-host <host>       Local HTTP bridge bind host (default: 127.0.0.1)
   --bridge-port <port>       Local HTTP bridge bind port (default: 4310)
+  --mcp-http                 Enable the optional MCP HTTP endpoint
+  --mcp-host <host>          MCP HTTP host (default: 127.0.0.1)
+  --mcp-port <port>          MCP HTTP port (default: 4311)
+  --memory-max <size>        Server memory cap in bytes or K/M/G/T (default: 512M)
+  --enable-linger            Keep the user manager running after logout and at boot
   --unit-dir <path>          systemd --user unit output directory
   --with-tunnel              Also render/install terminal-world-oci-tunnel.service
   --oci-host <host>          OCI bastion/relay host (required with --with-tunnel)
@@ -44,7 +53,7 @@ Options:
   --oci-key <path>           SSH private key for OCI tunnel (default: ~/.ssh/id_ed25519)
   --remote-bind-host <host>  Remote tunnel bind address on OCI host (default: 0.0.0.0)
   --remote-port <port>       Remote tunnel port on OCI host (default: 2222)
-  --dry-run                  Render unit files into --unit-dir without running systemctl
+  --dry-run                  Write units only, skipping loginctl and systemctl
   -h, --help                 Show this help message
 EOF
 }
@@ -112,6 +121,28 @@ while [[ $# -gt 0 ]]; do
       BRIDGE_HOST="${1#*=}"
       shift
       ;;
+    --mcp-http)
+      MCP_HTTP=1
+      shift
+      ;;
+    --mcp-host)
+      require_value "$@"
+      MCP_HOST="$2"
+      shift 2
+      ;;
+    --mcp-host=*)
+      MCP_HOST="${1#*=}"
+      shift
+      ;;
+    --mcp-port)
+      require_value "$@"
+      MCP_PORT="$2"
+      shift 2
+      ;;
+    --mcp-port=*)
+      MCP_PORT="${1#*=}"
+      shift
+      ;;
     --bridge-port)
       require_value "$@"
       BRIDGE_PORT="$2"
@@ -119,6 +150,19 @@ while [[ $# -gt 0 ]]; do
       ;;
     --bridge-port=*)
       BRIDGE_PORT="${1#*=}"
+      shift
+      ;;
+    --memory-max)
+      require_value "$@"
+      MEMORY_MAX="$2"
+      shift 2
+      ;;
+    --memory-max=*)
+      MEMORY_MAX="${1#*=}"
+      shift
+      ;;
+    --enable-linger)
+      ENABLE_LINGER=1
       shift
       ;;
     --unit-dir)
@@ -195,6 +239,8 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
+validate_mcp_options
+
 if [[ -z "$DATA_DIR" ]]; then
   DATA_DIR="$APP_DIR/.terminal-world-data"
 fi
@@ -202,6 +248,16 @@ fi
 if [[ "$WITH_TUNNEL" == "1" && -z "$OCI_HOST" ]]; then
   echo "Error: --oci-host (or TW_OCI_HOST) is required when --with-tunnel is enabled" >&2
   exit 1
+fi
+
+if [[ ! "$MEMORY_MAX" =~ ^[1-9][0-9]*[KMGT]?$ ]]; then
+  echo "Error: --memory-max must be a positive integer with optional K/M/G/T suffix" >&2
+  exit 1
+fi
+
+MCP_ARGS=""
+if [[ "$MCP_HTTP" == "1" ]]; then
+  MCP_ARGS=" --mcp-http --mcp-host $MCP_HOST --mcp-port $MCP_PORT"
 fi
 
 SERVER_TEMPLATE="$SCRIPT_DIR/terminal-world-server.service"
@@ -225,11 +281,13 @@ render_template() {
 
   content="${content//__TW_APP_DIR__/$APP_DIR}"
   content="${content//__TW_DATA_DIR__/$DATA_DIR}"
+  content="${content//__TW_MEMORY_MAX__/$MEMORY_MAX}"
   content="${content//__TW_NODE_BIN__/$NODE_BIN}"
   content="${content//__TW_SSH_HOST__/$SSH_HOST}"
   content="${content//__TW_SSH_PORT__/$SSH_PORT}"
   content="${content//__TW_BRIDGE_HOST__/$BRIDGE_HOST}"
   content="${content//__TW_BRIDGE_PORT__/$BRIDGE_PORT}"
+  content="${content//__TW_MCP_ARGS__/$MCP_ARGS}"
   content="${content//__TW_OCI_HOST__/$OCI_HOST}"
   content="${content//__TW_OCI_USER__/$OCI_USER}"
   content="${content//__TW_OCI_KEY__/$OCI_KEY}"
@@ -260,7 +318,7 @@ if [[ "$WITH_TUNNEL" == "1" ]]; then
 fi
 
 if [[ "$DRY_RUN" == "1" ]]; then
-  echo "[dry-run] Skipping systemctl --user daemon-reload and enable --now (${UNITS_TO_ENABLE[*]})"
+  echo "[dry-run] Skipping systemctl --user daemon-reload, enable and restart (${UNITS_TO_ENABLE[*]})"
   exit 0
 fi
 
@@ -269,10 +327,16 @@ if ! command -v systemctl >/dev/null 2>&1; then
   exit 1
 fi
 
+if [[ "$ENABLE_LINGER" == "1" ]]; then
+  loginctl enable-linger "$(id -un)"
+fi
+
 mkdir -p "$DATA_DIR"
 systemctl --user daemon-reload
-systemctl --user enable --now "${UNITS_TO_ENABLE[@]}"
+systemctl --user enable "${UNITS_TO_ENABLE[@]}"
+systemctl --user restart "${UNITS_TO_ENABLE[@]}"
 
 echo "Enabled and started: ${UNITS_TO_ENABLE[*]}"
-echo "Reminder: to keep user services running after logout, run:"
-echo "  sudo loginctl enable-linger \"${USER:-$(id -un)}\""
+if [[ "$ENABLE_LINGER" != "1" ]]; then
+  echo "To keep user services running after logout, run: sudo loginctl enable-linger $(id -un)"
+fi

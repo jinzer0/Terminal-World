@@ -1,5 +1,7 @@
+import { useScreenNavigation } from '../design/ScreenNavigation.js';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Box, Text, useInput } from 'ink';
+import { FooterHints, useContentHeight } from '../design/WorkbenchShell.js';
 import type { MemberRecord } from '../../core/auth-service.js';
 import { ServiceError } from '../../core/errors.js';
 import type {
@@ -24,7 +26,6 @@ import {
   ListRow,
   NoticeBanner,
   Panel,
-  PillButton,
   PillTag,
   SectionHeader,
   StatusBadge,
@@ -152,6 +153,7 @@ export function RecruitmentScreen({
   active = true,
   onBack,
 }: RecruitmentScreenProps) {
+  const contentHeight = useContentHeight(height);
   const tokens = useMemo(() => resolveDesignTokens(theme), [theme]);
   const [view, setView] = useState<RecruitmentView>('search');
   const [detailReturnView, setDetailReturnView] = useState<'search' | 'bookmarks'>('search');
@@ -271,9 +273,9 @@ export function RecruitmentScreen({
 
   const searchListVisibleCount = Math.max(
     3,
-    height - 5 - (searching || searchQuery ? 1 : 0) - (hasBanner ? 1 : 0),
+    contentHeight - 3 - (searching || searchQuery ? 1 : 0) - (hasBanner ? 1 : 0),
   );
-  const bookmarksListVisibleCount = Math.max(3, height - 3 - (hasBanner ? 1 : 0));
+  const bookmarksListVisibleCount = Math.max(3, contentHeight - 1 - (hasBanner ? 1 : 0));
 
   const searchWindow = computeScrollWindow(filteredItems.length, selectedIndex, searchListVisibleCount);
   const bookmarksWindow = computeScrollWindow(
@@ -287,7 +289,7 @@ export function RecruitmentScreen({
     ? Math.max(36, Math.floor((width - 4) * 0.56))
     : Math.min(LAYOUT.maxReadingWidth, Math.max(20, width - 4));
   const detailMetaWidth = wideDetail ? Math.max(28, width - 6 - detailReadingWidth) : detailReadingWidth;
-  const detailBodyHeight = Math.max(4, height - (wideDetail ? 6 : 12) - (hasBanner ? 1 : 0));
+  const detailBodyHeight = Math.max(4, contentHeight - (wideDetail ? 5 : 11) - (hasBanner ? 1 : 0));
   const detailBodyLines = useMemo(
     () => (selectedDetail ? wrapLinesByWidth(selectedDetail.body, detailReadingWidth) : []),
     [selectedDetail, detailReadingWidth],
@@ -395,6 +397,8 @@ export function RecruitmentScreen({
     setWizardStep(clamped);
     setFieldIndex(0);
   }, []);
+
+  useScreenNavigation(confirmCloseOpen || (view === 'search' && searching) || view === 'create');
 
   useInput(
     (input, key) => {
@@ -800,22 +804,6 @@ export function RecruitmentScreen({
                 active={searching || Boolean(searchQuery)}
                 onClick={() => setSearching(true)}
               />
-              <PillButton
-                tokens={tokens}
-                shortcut="w"
-                label="새 모집글"
-                primary
-                onClick={() => {
-                  if (!currentMember) {
-                    setStatusMessage('');
-                    setErrorMessage('로그인한 회원만 모집글을 작성할 수 있어요.');
-                    return;
-                  }
-                  setSearching(false);
-                  resetCreateForm();
-                  setView('create');
-                }}
-              />
             </Box>
             {searching || searchQuery ? (
               <TextInput
@@ -887,37 +875,39 @@ export function RecruitmentScreen({
               </ClickableBox>
               {splitMode ? renderPreviewPane(searchListVisibleCount) : null}
             </Box>
-            <Box marginTop={1} flexDirection="row" justifyContent="space-between" gap={1} overflow="hidden">
-              <Box flexDirection="row" gap={1} flexShrink={0}>
-                <PillButton
-                  tokens={tokens}
-                  shortcut="Enter"
-                  label="상세보기"
-                  primary
-                  onClick={() => {
+            <FooterHints
+              tokens={tokens}
+              maxWidth={width}
+              hints={[
+                {
+                  key: 'Enter',
+                  label: '상세보기',
+                  onClick: () => {
                     const target = filteredItems[selectedIndex];
                     if (target) openDetailForItem(target.id, 'search');
-                  }}
-                />
-                <PillButton
-                  tokens={tokens}
-                  shortcut="w"
-                  label="새 모집글"
-                  onClick={() => {
+                  },
+                },
+                {
+                  key: 'w',
+                  label: '새 모집글',
+                  onClick: () => {
                     if (!currentMember) {
                       setStatusMessage('');
                       setErrorMessage('로그인한 회원만 모집글을 작성할 수 있어요.');
                       return;
                     }
+                    setSearching(false);
                     resetCreateForm();
                     setView('create');
-                  }}
-                />
-              </Box>
-              <Text color={tokens.ink.ink4} wrap="truncate-end">
-                1/2/3 필터 {GLYPHS.separator} ↑↓ 선택 {GLYPHS.separator} b 북마크 {GLYPHS.separator} m 저장목록 {GLYPHS.separator} Esc 복귀
-              </Text>
-            </Box>
+                  },
+                },
+                { key: 'Esc', label: '복귀', onClick: onBack },
+                { key: '↑↓', label: '선택' },
+                { key: 'b', label: '북마크' },
+                { key: 'm', label: '저장목록' },
+                { key: '1/2/3', label: '필터' },
+              ]}
+            />
           </Box>
         )}
 
@@ -966,27 +956,23 @@ export function RecruitmentScreen({
               </ClickableBox>
               {splitMode ? renderPreviewPane(bookmarksListVisibleCount) : null}
             </Box>
-            <Box marginTop={1} flexDirection="row" gap={1} overflow="hidden">
-              <PillButton
-                tokens={tokens}
-                shortcut="Enter"
-                label="상세보기"
-                primary
-                onClick={() => {
-                  const target = bookmarks[selectedIndex];
-                  if (target) openDetailForItem(target.id, 'bookmarks');
-                }}
-              />
-              <ActionButton
-                tokens={tokens}
-                shortcut="m/Esc"
-                label="전체목록"
-                onClick={() => setView('search')}
-              />
-              <Text color={tokens.ink.ink4} wrap="truncate-end">
-                ↑↓ 선택 {GLYPHS.separator} b 저장해제
-              </Text>
-            </Box>
+            <FooterHints
+              tokens={tokens}
+              maxWidth={width}
+              hints={[
+                {
+                  key: 'Enter',
+                  label: '상세보기',
+                  onClick: () => {
+                    const target = bookmarks[selectedIndex];
+                    if (target) openDetailForItem(target.id, 'bookmarks');
+                  },
+                },
+                { key: 'm/Esc', label: '전체목록', onClick: () => setView('search') },
+                { key: '↑↓', label: '선택' },
+                { key: 'b', label: '저장해제' },
+              ]}
+            />
           </Box>
         )}
 
@@ -1113,51 +1099,52 @@ export function RecruitmentScreen({
                 </ClickableBox>
               </Box>
             )}
-            <Box flexDirection="row" gap={1} overflow="hidden">
-              <ActionButton
-                tokens={tokens}
-                shortcut="b"
-                label={selectedDetail.isBookmarked ? '북마크 해제' : '북마크 저장'}
-                onClick={() => {
-                  if (!currentMember) {
-                    setStatusMessage('');
-                    setErrorMessage('로그인한 회원만 관심 글을 저장할 수 있어요.');
-                    return;
-                  }
-                  try {
-                    const nextSaved = !selectedDetail.isBookmarked;
-                    recruitmentService.setBookmark(currentMember.id, selectedDetail.id, nextSaved);
-                    setSelectedDetail(
-                      recruitmentService.getRecruitment(selectedDetail.id, currentMember.id),
-                    );
-                    setStatusMessage(nextSaved ? '관심 목록에 저장했어요.' : '관심 목록에서 해제했어요.');
-                    setErrorMessage('');
-                  } catch (err) {
-                    setStatusMessage('');
-                    setErrorMessage(formatError(err));
-                  }
-                }}
-              />
-              {canCloseRecruitment ? (
-                <ActionButton
-                  tokens={tokens}
-                  shortcut="c"
-                  label="작성자 마감"
-                  tone="danger"
-                  onClick={() => setConfirmCloseOpen(true)}
-                />
-              ) : null}
-              <ActionButton
-                tokens={tokens}
-                shortcut="Esc"
-                label="목록으로"
-                onClick={() => {
-                  setView(detailReturnView);
-                  if (detailReturnView === 'bookmarks') loadBookmarks();
-                  else loadList();
-                }}
-              />
-            </Box>
+            <FooterHints
+              tokens={tokens}
+              maxWidth={width}
+              hints={[
+                {
+                  key: 'b',
+                  label: selectedDetail.isBookmarked ? '북마크 해제' : '북마크 저장',
+                  onClick: () => {
+                    if (!currentMember) {
+                      setStatusMessage('');
+                      setErrorMessage('로그인한 회원만 관심 글을 저장할 수 있어요.');
+                      return;
+                    }
+                    try {
+                      const nextSaved = !selectedDetail.isBookmarked;
+                      recruitmentService.setBookmark(currentMember.id, selectedDetail.id, nextSaved);
+                      setSelectedDetail(
+                        recruitmentService.getRecruitment(selectedDetail.id, currentMember.id),
+                      );
+                      setStatusMessage(
+                        nextSaved ? '관심 목록에 저장했어요.' : '관심 목록에서 해제했어요.',
+                      );
+                      setErrorMessage('');
+                    } catch (err) {
+                      setStatusMessage('');
+                      setErrorMessage(formatError(err));
+                    }
+                  },
+                },
+                canCloseRecruitment && {
+                  key: 'c',
+                  label: '작성자 마감',
+                  tone: 'danger',
+                  onClick: () => setConfirmCloseOpen(true),
+                },
+                {
+                  key: 'Esc',
+                  label: '목록으로',
+                  onClick: () => {
+                    setView(detailReturnView);
+                    if (detailReturnView === 'bookmarks') loadBookmarks();
+                    else loadList();
+                  },
+                },
+              ]}
+            />
           </Box>
         )}
 
@@ -1251,7 +1238,7 @@ export function RecruitmentScreen({
                       onChange={setBody}
                       focused={active && !confirmCloseOpen && activeField === 'body'}
                       maxLength={10000}
-                      visibleLines={Math.max(3, height - 16 - (hasBanner ? 1 : 0))}
+                      visibleLines={Math.max(3, contentHeight - 14 - (hasBanner ? 1 : 0))}
                       width={wizardWidth}
                       tokens={tokens}
                       onFocus={() => focusField('body')}
@@ -1408,41 +1395,31 @@ export function RecruitmentScreen({
                 )}
               </Box>
 
-              <Box marginTop={1} flexDirection="row" gap={1} overflow="hidden">
-                {wizardStep > 0 ? (
-                  <ActionButton
-                    tokens={tokens}
-                    shortcut="Ctrl+P"
-                    label="이전 단계"
-                    onClick={() => goToStep(wizardStep - 1)}
-                  />
-                ) : null}
-                {wizardStep < WIZARD_STEPS.length - 1 ? (
-                  <PillButton
-                    tokens={tokens}
-                    shortcut="Ctrl+N"
-                    label="다음 단계"
-                    primary
-                    onClick={() => goToStep(wizardStep + 1)}
-                  />
-                ) : null}
-                <PillButton
-                  tokens={tokens}
-                  shortcut="Ctrl+S"
-                  label="모집글 게시"
-                  primary={wizardStep === WIZARD_STEPS.length - 1}
-                  onClick={submitCreateForm}
-                />
-                <ActionButton
-                  tokens={tokens}
-                  shortcut="Esc"
-                  label="취소"
-                  onClick={() => {
-                    setView('search');
-                    setErrorMessage('');
-                  }}
-                />
-              </Box>
+              <FooterHints
+                tokens={tokens}
+                maxWidth={width}
+                hints={[
+                  wizardStep > 0 && {
+                    key: 'Ctrl+P',
+                    label: '이전 단계',
+                    onClick: () => goToStep(wizardStep - 1),
+                  },
+                  wizardStep < WIZARD_STEPS.length - 1 && {
+                    key: 'Ctrl+N',
+                    label: '다음 단계',
+                    onClick: () => goToStep(wizardStep + 1),
+                  },
+                  { key: 'Ctrl+S', label: '모집글 게시', onClick: submitCreateForm },
+                  {
+                    key: 'Esc',
+                    label: '취소',
+                    onClick: () => {
+                      setView('search');
+                      setErrorMessage('');
+                    },
+                  },
+                ]}
+              />
             </Box>
           );
         })()}

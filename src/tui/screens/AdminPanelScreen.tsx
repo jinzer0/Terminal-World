@@ -1,5 +1,7 @@
+import { useScreenNavigation } from '../design/ScreenNavigation.js';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Box, Text, useInput, usePaste } from 'ink';
+import { FooterHints, useContentHeight } from '../design/WorkbenchShell.js';
 import { toServiceError } from '../../core/errors.js';
 import type {
   ContentReportRecord,
@@ -20,7 +22,6 @@ import {
   computeScrollWindow,
   Divider,
   EmptyState,
-  KeyHintBar,
   KeyValueRow,
   ListRow,
   NoticeBanner,
@@ -189,6 +190,7 @@ export function AdminPanelScreen({
   resolveTargetSnippet,
   onBack,
 }: AdminPanelScreenProps) {
+  const contentHeight = useContentHeight(height);
   const t = useMemo(() => resolveTokens(theme, providedTokens), [theme, providedTokens]);
 
   const [tab, setTab] = useState<AdminTab>('reports');
@@ -259,6 +261,16 @@ export function AdminPanelScreen({
     if (next === 'direct-delete') setDirectFocus('kind');
     setErrorMessage('');
     setStatusMessage('');
+  };
+
+  const selectedReport = reports[reportIdx] ?? null;
+  const prefillDirectDelete = () => {
+    if (!selectedReport) return;
+    selectTab('direct-delete');
+    setDeleteKindIdx(TARGET_KINDS.indexOf(selectedReport.targetKind));
+    setDeleteTargetId(selectedReport.targetId);
+    setDeleteReason('');
+    setDirectFocus('reason');
   };
 
   const executeReview = () => {
@@ -346,6 +358,8 @@ export function AdminPanelScreen({
     setErrorMessage('');
   };
 
+  useScreenNavigation(Boolean(confirmState || reviewingReport) || tab === 'direct-delete');
+
   useInput(
     (input, key) => {
       if (confirmState) return;
@@ -412,6 +426,10 @@ export function AdminPanelScreen({
       if (input === '3') { selectTab('direct-delete'); return; }
 
       if (tab === 'reports') {
+        if (input === 'd') {
+          prefillDirectDelete();
+          return;
+        }
         if (input === 'f') {
           setFilter(prev => (prev === 'received' ? 'all' : prev === 'all' ? 'reviewed' : 'received'));
           return;
@@ -450,22 +468,15 @@ export function AdminPanelScreen({
     { isActive: active && !confirmState },
   );
 
-  const selectedReport = reports[reportIdx] ?? null;
   const hasBanner = Boolean(errorMessage || statusMessage);
   const detailRows = selectedReport ? (selectedReport.resolutionReason ? 2 : 1) : 0;
-  const reportListRows = Math.max(3, height - 6 - detailRows - (hasBanner ? 1 : 0));
+  const reportListRows = Math.max(3, contentHeight - 5 - detailRows - (hasBanner ? 1 : 0));
   const reportWindow = computeScrollWindow(reports.length, reportIdx, reportListRows);
   const visibleReports = reports.slice(reportWindow.start, reportWindow.end);
 
-  const deletionListRows = Math.max(3, height - 6 - (hasBanner ? 1 : 0));
+  const deletionListRows = Math.max(3, contentHeight - 5 - (hasBanner ? 1 : 0));
   const deletionWindow = computeScrollWindow(deletions.length, deletionIdx, deletionListRows);
   const visibleDeletions = deletions.slice(deletionWindow.start, deletionWindow.end);
-
-  const escMeta = reviewingReport
-    ? 'Esc 목록으로'
-    : tab === 'direct-delete'
-      ? 'Esc 신고 목록'
-      : 'Esc 월드 복귀';
 
   const footerHints: KeyHint[] = reviewingReport
     ? [
@@ -492,6 +503,7 @@ export function AdminPanelScreen({
                   prev === 'received' ? 'all' : prev === 'all' ? 'reviewed' : 'received',
                 ),
             },
+            { key: 'd', label: '직접 삭제에 입력', onClick: prefillDirectDelete },
             { key: 'r', label: '새로고침', onClick: refreshReports },
             {
               key: 'Enter',
@@ -516,7 +528,6 @@ export function AdminPanelScreen({
       variant="editorial"
       title="관리자 패널"
       subtitle={`@${adminNickname}`}
-      rightMeta={escMeta}
       focused
       width={width}
       height={height}
@@ -863,7 +874,7 @@ export function AdminPanelScreen({
       ) : statusMessage ? (
         <NoticeBanner tokens={t} tone="success" message={statusMessage} />
       ) : null}
-      <KeyHintBar tokens={t} hints={footerHints} maxWidth={innerWidth} />
+      <FooterHints tokens={t} hints={footerHints} maxWidth={innerWidth} />
     </Panel>
   );
 }

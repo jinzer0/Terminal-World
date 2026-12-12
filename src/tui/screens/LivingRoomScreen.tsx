@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Box, Text, useInput } from 'ink';
+import { FooterHints, useContentHeight } from '../design/WorkbenchShell.js';
 import { toServiceError } from '../../core/errors.js';
 import type {
   LobbyOverview,
@@ -16,7 +17,6 @@ import {
   ListRow,
   NoticeBanner,
   Panel,
-  PillButton,
   PillTag,
   StatusBadge,
 } from '../design/primitives.js';
@@ -115,6 +115,7 @@ export function LivingRoomScreen({
   onReturnToLobby,
   onBack,
 }: LivingRoomScreenProps) {
+  const contentHeight = useContentHeight(height);
   const tokens = useMemo(() => resolveDesignTokens(theme), [theme]);
   const [myPresence, setMyPresence] = useState<MemberPresenceSummary | null>(() =>
     actor.memberId && !actor.isGuest ? presenceService.getMemberPresence(actor.memberId) : null,
@@ -174,9 +175,9 @@ export function LivingRoomScreen({
   const contentWidth = Math.min(LAYOUT.maxReadingWidth, Math.max(24, width - 4));
   const introRows = countWrappedRows(INTRO_LINE_1, contentWidth);
   const noticeRows = notice ? 1 : 0;
-  // Panel title (1) + introRows + presets (0|1) + marginTop (1) + myPresence (1) + PillTag strip (1) + Divider (1) + ActionBar (1) + NoticeBanner (0|1)
+  // Panel title (1) + introRows + presets (0|1) + marginTop (1) + myPresence (1) + PillTag strip (1) + Divider (1) + NoticeBanner (0|1)
   const presetRows = onQuickStatus && !actor.isGuest ? 1 : 0;
-  const listHeight = Math.max(3, height - 6 - introRows - presetRows - noticeRows);
+  const listHeight = Math.max(3, contentHeight - 5 - introRows - presetRows - noticeRows);
 
   useInput(
     (input, key) => {
@@ -342,32 +343,24 @@ export function LivingRoomScreen({
           )}
         </ClickableBox>
 
-        <Box flexDirection="row" gap={1} overflow="hidden">
-          <PillButton
-            tokens={tokens}
-            primary
-            label="l 로비로 복귀"
-            onClick={leaveLivingRoom}
-          />
-          <ActionButton
-            tokens={tokens}
-            shortcut="r"
-            label="갱신"
-            onClick={() => {
-              if (refresh()) {
-                setNotice({ tone: 'success', message: '접속 현황을 새로고침했어요.' });
-              }
-            }}
-          />
-          {onBack ? <ActionButton tokens={tokens} shortcut="Esc" label="복귀" onClick={onBack} /> : null}
-          {overview.members.length > 0 ? (
-            <Box marginLeft={1} flexShrink={1}>
-              <Text color={tokens.ink.ink4} wrap="truncate-end">
-                ↑↓/jk 스크롤
-              </Text>
-            </Box>
-          ) : null}
-        </Box>
+        <FooterHints
+          tokens={tokens}
+          maxWidth={width}
+          hints={[
+            { key: 'l', label: '로비로 복귀', onClick: leaveLivingRoom },
+            {
+              key: 'r',
+              label: '갱신',
+              onClick: () => {
+                if (refresh()) {
+                  setNotice({ tone: 'success', message: '접속 현황을 새로고침했어요.' });
+                }
+              },
+            },
+            onBack && { key: 'Esc', label: '복귀', onClick: onBack },
+            overview.members.length > 0 && { key: '↑↓/jk', label: '스크롤' },
+          ]}
+        />
       </Panel>
       {notice ? <NoticeBanner tokens={tokens} tone={notice.tone} message={notice.message} /> : null}
     </Box>

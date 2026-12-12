@@ -103,6 +103,10 @@ export async function main(args = process.argv.slice(2)): Promise<void> {
     const sshPort = Number(getFlagValue(args, 'ssh-port') ?? '2222');
     const bridgeHost = getFlagValue(args, 'bridge-host') ?? '127.0.0.1';
     const bridgePort = Number(getFlagValue(args, 'bridge-port') ?? '4310');
+    const mcpHost = getFlagValue(args, 'mcp-host') ?? '127.0.0.1';
+    if (!mcpHost.trim() || mcpHost.startsWith('-') || args.at(-1) === '--mcp-host') {
+      throw new Error('--mcp-host requires a hostname or IP address');
+    }
     const mcpPort = Number(getFlagValue(args, 'mcp-port') ?? '4311');
     const dataDir = getFlagValue(args, 'data-dir');
     const enableMcpHttp = args.includes('--mcp-http');
@@ -115,6 +119,7 @@ export async function main(args = process.argv.slice(2)): Promise<void> {
       sshPort,
       bridgeHost,
       bridgePort,
+      mcpHost,
       mcpPort,
       enableSsh,
       enableMcpHttp,
@@ -152,7 +157,12 @@ export async function main(args = process.argv.slice(2)): Promise<void> {
       if (rawFormat !== 'codex' && rawFormat !== 'codex-toml' && rawFormat !== 'claude-json') {
         throw new Error(`알 수 없는 --format 값입니다: ${rawFormat} (codex | codex-toml | claude-json)`);
       }
+      const nodePath = getFlagValue(args, 'node-path');
+      if ((args.includes('--node-path') || nodePath !== undefined) && (!nodePath?.trim() || nodePath.startsWith('--'))) {
+        throw new Error('--node-path에 Node.js 실행 파일 경로를 지정하세요.');
+      }
       const snippet = formatMcpConfig({
+        nodePath,
         format: rawFormat as McpConfigFormat,
         name: getFlagValue(args, 'name'),
         serverUrl: getFlagValue(args, 'server'),

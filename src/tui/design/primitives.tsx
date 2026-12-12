@@ -294,7 +294,7 @@ export function StatusBadge({ tokens, tone, label, glyph }: StatusBadgeProps) {
   );
 }
 
-export interface KeyHint {
+export interface KeyHint extends Pick<ActionButtonProps, 'active' | 'tone'> {
   key: string;
   label: string;
   onClick?: () => void;
@@ -311,11 +311,15 @@ export function KeyHintBar({ tokens, hints, rightText, maxWidth }: KeyHintBarPro
   const rightWidth = rightText ? displayWidth(rightText) + 3 : 0;
   const leftBudget = maxWidth && maxWidth > 12 ? Math.max(12, maxWidth - rightWidth - 2) : Infinity;
 
+  const widthOf = (hint: KeyHint) =>
+    (hint.key ? displayWidth(hint.key) + 1 : 0) + displayWidth(hint.label);
+  const desiredWidth = hints.reduce((sum, hint) => sum + widthOf(hint) + 2, -2);
+  const gap = desiredWidth > leftBudget ? 1 : 2;
   const fittedHints: KeyHint[] = [];
   let usedWidth = 0;
   for (const hint of hints) {
-    const itemWidth = displayWidth(hint.key) + 1 + displayWidth(hint.label);
-    const sepWidth = fittedHints.length > 0 ? 2 : 0;
+    const itemWidth = widthOf(hint);
+    const sepWidth = fittedHints.length > 0 ? gap : 0;
     if (fittedHints.length > 0 && usedWidth + sepWidth + itemWidth > leftBudget) {
       break;
     }
@@ -330,24 +334,30 @@ export function KeyHintBar({ tokens, hints, rightText, maxWidth }: KeyHintBarPro
       backgroundColor={tokens.surface.rail}
       overflow="hidden"
     >
-      <Box flexDirection="row" gap={2} overflow="hidden">
-        {fittedHints.map(h =>
-          h.onClick ? (
-            <ClickableBox key={`${h.key}-${h.label}`} onClick={h.onClick} flexDirection="row">
-              <Text color={tokens.accent.primary} bold>
-                {h.key}
-              </Text>
-              <Text color={tokens.ink.ink3}> {h.label}</Text>
-            </ClickableBox>
-          ) : (
-            <Box key={`${h.key}-${h.label}`} flexDirection="row">
-              <Text color={tokens.accent.primary} bold>
-                {h.key}
-              </Text>
-              <Text color={tokens.ink.ink3}> {h.label}</Text>
-            </Box>
-          ),
-        )}
+      <Box flexDirection="row" gap={gap} overflow="hidden">
+        {fittedHints.map(h => (
+          <ClickableBox
+            key={`${h.key}-${h.label}`}
+            onClick={h.onClick}
+            flexDirection="row"
+            backgroundColor={h.active && !tokens.noColor ? tokens.surface.active : undefined}
+          >
+            {h.key ? <Text color={tokens.accent.primary} bold>{h.key} </Text> : null}
+            <Text
+              color={
+                h.tone === 'danger'
+                  ? tokens.status.error
+                  : h.tone === 'accent'
+                    ? tokens.accent.primary
+                    : tokens.ink.ink3
+              }
+              bold={h.active}
+              inverse={h.active && tokens.noColor}
+            >
+              {h.label}
+            </Text>
+          </ClickableBox>
+        ))}
       </Box>
       {rightText ? (
         <Box flexShrink={0}>

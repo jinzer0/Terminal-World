@@ -1,5 +1,7 @@
+import { useScreenNavigation } from '../design/ScreenNavigation.js';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Box, Text, useInput } from 'ink';
+import { FooterHints, useContentHeight } from '../design/WorkbenchShell.js';
 import type { ChatMessageRecord, ChatService } from '../../core/chat-service.js';
 import { generateId } from '../../core/crypto.js';
 import { toServiceError } from '../../core/errors.js';
@@ -13,7 +15,6 @@ import {
 } from '../design/format.js';
 import { ClickableBox } from '../design/pointer.js';
 import {
-  ActionButton,
   Divider,
   EmptyState,
   NoticeBanner,
@@ -180,6 +181,7 @@ export function RoofTopScreen({
   onBack,
   onReportMessage,
 }: RoofTopScreenProps) {
+  const contentHeight = useContentHeight(height);
   const tokens = useMemo(() => resolveDesignTokens(theme), [theme]);
   const initialMessages = useMemo(() => chatService.listRecentMessages(), [chatService]);
   const [messages, setMessages] = useState<ChatMessageRecord[]>(initialMessages);
@@ -310,8 +312,11 @@ export function RoofTopScreen({
     }
   }, [actor.memberId, chatService, draft, isGuest, reloadMessages]);
 
+  const railTab = useScreenNavigation(composing || Boolean(confirmDeleteId));
+
   useInput(
     (input, key) => {
+      if (railTab && key.tab && !key.shift) return;
       if (confirmDeleteId) {
         if (key.return || input === 'y' || input === 'Y') {
           if (actor.memberId && isAdmin) {
@@ -428,10 +433,9 @@ export function RoofTopScreen({
   const hasNotice = Boolean(notice);
   const showUnreadPill = unreadCount > 0 && !autoFollow;
   const composerRows = 1;
-  const actionBarRows = 1;
   const feedHeight = Math.max(
     4,
-    height - 1 - composerRows - actionBarRows - (showUnreadPill ? 1 : 0) - (hasNotice ? 1 : 0),
+    contentHeight - 1 - composerRows - (showUnreadPill ? 1 : 0) - (hasNotice ? 1 : 0),
   );
 
   // Determine visible visual rows anchored to selectedIndex (or bottom when autoFollowing)
@@ -672,46 +676,38 @@ export function RoofTopScreen({
             />
           )}
 
-          {/* Compact Action Strip */}
-          <Box flexDirection="row" justifyContent="space-between" overflow="hidden">
-            <Box flexDirection="row" gap={1} overflow="hidden">
-              {!isGuest ? (
-                <ActionButton
-                  tokens={tokens}
-                  shortcut={composing ? 'Esc' : 'Enter/c'}
-                  label={composing ? '메시지 탐색' : '입력'}
-                  active={!composing}
-                  onClick={() => {
-                    setComposing(prev => !prev);
-                    setNotice(null);
-                  }}
-                />
-              ) : null}
-              {isAdmin && selectedMsg ? (
-                <ActionButton
-                  tokens={tokens}
-                  shortcut="d"
-                  label="삭제"
-                  tone="danger"
-                  onClick={() => setConfirmDeleteId(selectedMsg.id)}
-                />
-              ) : null}
-              {!isGuest && onReportMessage && selectedMsg ? (
-                <ActionButton
-                  tokens={tokens}
-                  shortcut="r"
-                  label="신고"
-                  onClick={() => onReportMessage(selectedMsg.id, selectedMsg.authorNickname)}
-                />
-              ) : null}
-              {onBack ? <ActionButton tokens={tokens} shortcut="Esc" label="복귀" onClick={onBack} /> : null}
-            </Box>
-            {!composing && messages.length > 0 ? (
-              <Text color={tokens.ink.ink4} wrap="truncate-end">
-                ↑↓ 선택 · End 최신
-              </Text>
-            ) : null}
-          </Box>
+          <FooterHints
+            tokens={tokens}
+            maxWidth={width}
+            hints={[
+              !isGuest && {
+                key: composing ? 'Esc' : 'Enter/c',
+                label: composing ? '메시지 탐색' : '입력',
+                active: !composing,
+                onClick: () => {
+                  setComposing(prev => !prev);
+                  setNotice(null);
+                },
+              },
+              isAdmin &&
+                selectedMsg && {
+                  key: 'd',
+                  label: '삭제',
+                  tone: 'danger',
+                  onClick: () => setConfirmDeleteId(selectedMsg.id),
+                },
+              !isGuest &&
+                onReportMessage &&
+                selectedMsg && {
+                  key: 'r',
+                  label: '신고',
+                  onClick: () => onReportMessage(selectedMsg.id, selectedMsg.authorNickname),
+                },
+              onBack && { key: composing ? '' : 'Esc', label: '복귀', onClick: onBack },
+              !composing && messages.length > 0 && { key: '↑↓', label: '선택' },
+              !composing && messages.length > 0 && { key: 'End', label: '최신' },
+            ]}
+          />
         </Panel>
 
         {/* Wide/Ultrawide Participant Sidebar */}

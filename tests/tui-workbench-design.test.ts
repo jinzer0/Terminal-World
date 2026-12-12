@@ -29,6 +29,7 @@ import {
 import { computeScrollWindow, renderBigDigitLines } from '../src/tui/design/primitives.js';
 import { computeStageDimensions } from '../src/tui/design/WorkbenchShell.js';
 import { WorldApp } from '../src/tui/WorldApp.js';
+import { TuiMouseRoot } from '../src/tui/design/pointer.js';
 import { createTerminalInput } from '../src/ui/terminal-input.js';
 
 function stripAnsi(raw: string): string {
@@ -550,5 +551,63 @@ test('PersonalSpaceScreen Ctrl+S creates strictly one guestbook entry and FocusS
     term.stdout.destroy();
     term.stderr.destroy();
     worldDb.close();
+  }
+});
+
+test('90×28 footer follows Lobby actions, mouse clicks, and return to the world', async () => {
+  const db = new WorldDatabase({ dbPath: ':memory:' });
+  const clock = new FakeClock('2026-12-08T10:00:00.000Z');
+  const term = createFakeTerminal(90, 28);
+  const input = createTerminalInput(term.stdin, { mouse: true, onEnd() {}, onError() {} });
+  const app = createElement(WorldApp, {
+    authService: new AuthService(db, clock),
+    profileService: new ProfileService(db, clock),
+    guestbookService: new GuestbookService(db, clock),
+    noticeService: new NoticeService(db, clock),
+    initialViewer: { isGuest: true, memberId: null, nickname: 'guest', role: 'member' },
+  });
+  const instance = render(createElement(TuiMouseRoot, { input: input.mouse }, app), {
+    stdin: input.stdin as unknown as NodeJS.ReadStream,
+    stdout: term.stdout as unknown as NodeJS.WriteStream,
+    stderr: term.stderr as unknown as NodeJS.WriteStream,
+    interactive: true,
+    debug: true,
+    exitOnCtrlC: false,
+    patchConsole: false,
+  });
+  async function send(keys: string) {
+    term.clear();
+    term.stdin.write(keys);
+    await delay(keys === '\x1b' ? 140 : 40);
+    await instance.waitUntilRenderFlush();
+    // Ink's debug mode writes each complete frame in a single pass.
+    const frame = term.output().split('TERMINAL WORLD').at(-1)!;
+    const lines = frame.trimEnd().split('\n');
+    assert.equal(lines.length, 28, frame);
+    const footer = lines.at(-1)!;
+    assert.ok(stringWidth(footer) <= 90);
+    assert.doesNotMatch(lines.slice(0, -1).join('\n'), /a 종료포함|a 게시중만|r 새로고침/);
+    return footer;
+  }
+
+  try {
+    await instance.waitUntilRenderFlush();
+    await delay(40);
+    const lobby = await send('1');
+    assert.match(lobby, /a 종료포함.*r 새로고침.*Esc 복귀.*Ctrl\+K/);
+    assert.equal(lobby.match(/Esc/g)?.length, 1);
+    const toggled = await send('\x1b[<0;3;28M\x1b[<0;3;28m');
+    assert.match(toggled, /a 게시중만/);
+    const home = await send('\x1b');
+    assert.match(home, /Enter 입장.*Ctrl\+K/);
+    assert.doesNotMatch(home, /게시중만|새로고침/);
+  } finally {
+    instance.unmount();
+    await instance.waitUntilExit();
+    input.dispose();
+    term.stdin.destroy();
+    term.stdout.destroy();
+    term.stderr.destroy();
+    db.close();
   }
 });

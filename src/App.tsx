@@ -100,7 +100,7 @@ function cycle(s: UIState, reverse: boolean): UIState {
 function reduce(s: UIState, event: Event): UIState {
   if (event.type === 'success') {
     const onboard = event.operation.kind === 'onboard';
-    return { ...s, committed: event.state, pending: false, failed: null, uncertain: false, edits: null, draft: '', nickname: '', focus: 'content', route: onboard ? 2 : s.route, nav: onboard ? 2 : s.nav, action: 0, scroll: event.operation.kind === 'message' ? Number.MAX_SAFE_INTEGER : s.scroll, notice: '저장 완료' };
+    return { ...s, committed: event.state, pending: false, failed: null, uncertain: false, edits: null, draft: '', nickname: '', focus: 'content', route: onboard ? 2 : s.route, nav: onboard ? 2 : s.nav, action: 0, scroll: event.operation.kind === 'message' ? Number.MAX_SAFE_INTEGER : s.scroll, notice: '로컬 저장 완료 · 원격 전달 없음' };
   }
   if (event.type === 'failure') return { ...s, pending: false, uncertain: event.uncertain, notice: `${event.message} · 동일 작업: 저장/전송 버튼으로 재시도` };
   if (event.type === 'begin') return { ...s, pending: true, failed: event.operation, request: null, notice: '저장 중…' };
@@ -246,7 +246,7 @@ export function App({ initial, commit, requestShutdown, isStopping }: AppProps) 
   if (!state.committed) {
     if (columns < 80 || rows < 24) return <Box width={columns} height={rows} flexDirection="column"><Text color={PALETTE.error}>80×24 이상으로 늘려 주세요</Text><Text>{columns}×{rows} · Ctrl+C 종료 · 작성 중인 내용은 유지돼요</Text></Box>;
     return <Box width={columns} height={rows} flexDirection="column" backgroundColor={PALETTE.background}>
-      <Text color={PALETTE.text} bold>TERMINAL WORLD</Text>
+      <Text color={PALETTE.text} bold>TERMINAL WORLD · 처음 입장</Text>
       <Text color={PALETTE.text}>닉네임 (1–16글자 / 24셀, 저장 후 변경 불가)</Text>
       <TextInput cursor={cursor} value={state.nickname} focused={state.focus === 'onboard:nickname'} disabled={disabled} width={Math.min(40, columns)} onFocus={() => dispatch({ type: 'focus', focus: 'onboard:nickname' })} />
       <Box><Action width={22} label="저장 후 입장 / 재시도" focused={state.focus === 'onboard:save'} disabled={disabled} onClick={() => dispatch({ type: 'activate', index: 0 })} /><Action width={12} label="취소 / 종료" focused={state.focus === 'onboard:cancel'} disabled={false} onClick={() => dispatch({ type: 'key', action: { kind: 'quit' } })} /></Box>

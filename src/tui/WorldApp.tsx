@@ -17,6 +17,7 @@ import type { RealtimeHub } from '../core/realtime-hub.js';
 import type { RecruitmentService } from '../core/recruitment-service.js';
 import type { ServiceTheme } from '../service/validation.js';
 import { ConfirmDialog } from './components/ConfirmDialog.js';
+import { ScreenInputContext } from './design/ScreenNavigation.js';
 import { CommandPalette, type PaletteCommand } from './design/CommandPalette.js';
 import { ClickableBox, ModalBackdrop } from './design/pointer.js';
 import { ReportModal, type ReportTargetRequest } from './design/ReportModal.js';
@@ -85,6 +86,7 @@ export interface WorldScreenContext {
   viewer: SpaceViewer;
   width: number;
   height: number;
+  active: boolean;
   onBack: () => void;
 }
 
@@ -213,6 +215,7 @@ export function WorldApp({
   const effectiveSessionId = sessionId ?? managedSessionId;
 
   // Direction C Hybrid Workbench UI state
+  const screenInputCaptured = useRef(false);
   const [railVisible, setRailVisible] = useState(true);
   const [railFocused, setRailFocused] = useState(false);
   const [railCursor, setRailCursor] = useState(0);
@@ -425,8 +428,8 @@ export function WorldApp({
     [personalSpaces, viewer],
   );
 
-  const narrowDrawerOpen =
-    resolveBreakpoint(columns) === 'narrow' && railVisible && railFocused && screen.kind === 'world';
+  const isNarrow = resolveBreakpoint(columns) === 'narrow';
+  const narrowDrawerOpen = isNarrow && railVisible && railFocused;
 
   const stageDims = computeStageDimensions(columns, rows, {
     railVisible,
@@ -602,19 +605,12 @@ export function WorldApp({
     targetKind: ReportTargetKind,
     targetId: string,
   ): string | null => {
+    if (!moderationService || !viewer?.memberId) return null;
     try {
-      if (targetKind === 'post' && boardService) {
-        const post = boardService.getPost(targetId);
-        return `[${post.title}] ${post.body}`;
-      }
-      if (targetKind === 'chat' && chatService) {
-        const msg = chatService.listRecentMessages({ limit: 100 }).find(m => m.id === targetId);
-        return msg ? `@${msg.authorNickname}: ${msg.body}` : null;
-      }
+      return moderationService.getAdminTargetSnippet(viewer.memberId, targetKind, targetId);
     } catch {
       return null;
     }
-    return null;
   };
 
   const handleBackToWorld = () => {
@@ -789,7 +785,23 @@ export function WorldApp({
     viewer,
   ]);
 
-  // Command Palette commands
+  const toggleRailFocus = () => {
+    if (!railFocused) {
+      setRailVisible(true);
+      setRailCursor(Math.max(0, railEntries.findIndex(entry => entry.active)));
+    }
+    setRailFocused(!railFocused);
+  };
+
+  const toggleRail = () => {
+    if (isNarrow) {
+      toggleRailFocus();
+    } else {
+      setRailVisible(!railVisible);
+      setRailFocused(false);
+    }
+  };
+
   const paletteCommands: PaletteCommand[] = useMemo(() => {
     const cmds: PaletteCommand[] = railEntries
       .filter(e => !e.disabled && e.onActivate)
@@ -816,11 +828,11 @@ export function WorldApp({
       },
       {
         id: 'action:toggle-rail',
-        label: railVisible ? '좌측 공간 레일 접기' : '좌측 공간 레일 펼치기',
+        label: (isNarrow ? narrowDrawerOpen : railVisible) ? '좌측 공간 레일 접기' : '좌측 공간 레일 펼치기',
         description: '작업 영역 넓히기/복원',
         shortcut: '[',
         category: '보기',
-        onSelect: () => setRailVisible(prev => !prev),
+        onSelect: toggleRail,
       },
       {
         id: 'action:toggle-inspector',
@@ -859,11 +871,12 @@ export function WorldApp({
     }
 
     return cmds;
-  }, [railEntries, viewMode, railVisible, inspectorVisible, personalSpaces, viewer]);
+  }, [railEntries, viewMode, railVisible, railFocused, columns, inspectorVisible, personalSpaces, viewer]);
 
   const isTooSmall = columns < LAYOUT.minCols || rows < LAYOUT.minRows;
-  const subscreenActive =
+  const navigationActive =
     !isTooSmall && !paletteOpen && !helpVisible && !pendingReport && !logoutConfirmOpen;
+  const subscreenActive = navigationActive && !railFocused;
 
   useEffect(() => {
     setRailCursor(prev => Math.max(0, Math.min(prev, Math.max(0, railEntries.length - 1))));
@@ -890,47 +903,20 @@ export function WorldApp({
     { isActive: !isTooSmall && viewer !== null && helpVisible && !paletteOpen && !logoutConfirmOpen },
   );
 
-  // World-level keyboard navigation (active only on world screen when no modal is open)
+  // Forms and local dialogs own printable keys and Tab. While browsing,
+  // leave Shift+Tab to screens with their own pane or tab navigation.
   useInput(
     (input, key) => {
-      if (
-        isTooSmall ||
-        !viewer ||
-        screen.kind !== 'world' ||
-        paletteOpen ||
-        helpVisible ||
-        logoutConfirmOpen
-      ) {
-        return;
-      }
+      if (!viewer || key.ctrl || key.meta || (!railFocused && screenInputCaptured.current)) return;
 
       if (key.tab) {
-        if (resolveBreakpoint(columns) === 'narrow') {
-          const next = !railFocused;
-          setRailVisible(next);
-          setRailFocused(next);
-        } else if (railVisible) {
-          setRailFocused(prev => !prev);
-        }
+        if (key.shift && !railFocused && screen.kind !== 'world') return;
+        toggleRailFocus();
         return;
       }
 
       if (input === '[') {
-        if (resolveBreakpoint(columns) === 'narrow') {
-          const next = !railFocused;
-          setRailVisible(next);
-          setRailFocused(next);
-        } else {
-          setRailVisible(prev => {
-            if (prev) setRailFocused(false);
-            return !prev;
-          });
-        }
-        return;
-      }
-
-      if (input === 'i' || input === 'I') {
-        setInspectorVisible(prev => !prev);
+        toggleRail();
         return;
       }
 
@@ -939,8 +925,15 @@ export function WorldApp({
         return;
       }
 
+      if (screen.kind !== 'world' && !railFocused) return;
+
+      if (input === 'i' || input === 'I') {
+        setInspectorVisible(prev => !prev);
+        return;
+      }
+
       if (input === 'm' || input === 'M') {
-        setViewMode(prev => (prev === 'cards' ? 'list' : 'cards'));
+        railEntries.find(entry => entry.id === 'world')?.onActivate?.();
         return;
       }
 
@@ -1050,15 +1043,7 @@ export function WorldApp({
         }
       }
     },
-    {
-      isActive:
-        !isTooSmall &&
-        viewer !== null &&
-        screen.kind === 'world' &&
-        !paletteOpen &&
-        !helpVisible &&
-        !logoutConfirmOpen,
-    },
+    { isActive: navigationActive && viewer !== null },
   );
 
   // Fallback Escape handler for unwired placeholder screens
@@ -1069,9 +1054,10 @@ export function WorldApp({
       viewer,
       width: stageDims.stageWidth,
       height: stageDims.stageHeight,
+      active: subscreenActive,
       onBack: handleBackToWorld,
     });
-  }, [viewer, screen, renderScreen, stageDims.stageWidth, stageDims.stageHeight]);
+  }, [viewer, screen, renderScreen, stageDims.stageWidth, stageDims.stageHeight, subscreenActive]);
 
   const hasBuiltInWiredScreen = Boolean(
     (screen.kind === 'account' && accountLifecycleService && viewer && !viewer.isGuest && viewer.memberId) ||
@@ -1088,9 +1074,7 @@ export function WorldApp({
 
   const isFallbackPublicPlaceholder = Boolean(
     viewer &&
-      !isTooSmall &&
-      !paletteOpen &&
-      !helpVisible &&
+      subscreenActive &&
       screen.kind !== 'world' &&
       !hasCustomScreen &&
       !hasBuiltInWiredScreen &&
@@ -1911,7 +1895,6 @@ export function WorldApp({
     </ModalFrame>
   ) : null;
 
-  const isNarrow = resolveBreakpoint(columns) === 'narrow';
   const worldHints: KeyHint[] =
     screen.kind === 'world'
       ? [
@@ -1922,11 +1905,7 @@ export function WorldApp({
                 {
                   key: '[',
                   label: '공간레일',
-                  onClick: () => {
-                    const next = !railFocused;
-                    setRailVisible(next);
-                    setRailFocused(next);
-                  },
+                  onClick: toggleRail,
                 },
               ]
             : []),
@@ -1969,7 +1948,7 @@ export function WorldApp({
       }}
       railItems={railEntries}
       railVisible={railVisible}
-      railFocused={railFocused && screen.kind === 'world'}
+      railFocused={railFocused}
       railCursor={railCursor}
       inspector={screen.kind === 'world' ? renderInspector() : undefined}
       inspectorTitle="정보"
@@ -1979,7 +1958,9 @@ export function WorldApp({
       footerRight={screen.kind === 'world' ? `${cursor + 1}/${menuItems.length}` : undefined}
       overlay={overlayNode}
     >
-      {renderMainStage()}
+      <ScreenInputContext.Provider value={screenInputCaptured}>
+        {renderMainStage()}
+      </ScreenInputContext.Provider>
     </WorkbenchShell>
   );
 }
