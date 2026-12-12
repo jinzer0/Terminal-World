@@ -13,6 +13,7 @@ export interface McpConfigOptions {
   mcpUrl?: string;
   bearerTokenEnvVar?: string;
   cliEntryPath?: string;
+  nodePath?: string;
 }
 
 export const DEFAULT_MCP_HTTP_URL = 'http://127.0.0.1:4311/mcp';
@@ -42,6 +43,7 @@ export function formatMcpConfig(options: McpConfigOptions = {}): string {
   const mcpUrl = options.mcpUrl?.trim() || DEFAULT_MCP_HTTP_URL;
   const bearerTokenEnvVar = options.bearerTokenEnvVar?.trim();
   const cliEntryPath = options.cliEntryPath?.trim() || resolveDefaultCliEntryPath();
+  const nodePath = options.nodePath?.trim() || 'node';
 
   const stdioArgs = [cliEntryPath, 'mcp', '--server', serverUrl];
   if (credentialsPath) {
@@ -62,7 +64,7 @@ export function formatMcpConfig(options: McpConfigOptions = {}): string {
       'add',
       shellQuote(name),
       '--',
-      'node',
+      shellQuote(nodePath),
       ...stdioArgs.map(shellQuote),
     ];
     return `${parts.join(' ')}\n`;
@@ -82,7 +84,7 @@ export function formatMcpConfig(options: McpConfigOptions = {}): string {
     const argsToml = stdioArgs.map(tomlString).join(', ');
     const lines = [
       `[mcp_servers.${name}]`,
-      `command = "node"`,
+      `command = ${tomlString(nodePath)}`,
       `args = [${argsToml}]`,
     ];
     return `${lines.join('\n')}\n`;
@@ -95,7 +97,7 @@ export function formatMcpConfig(options: McpConfigOptions = {}): string {
           ...(bearerTokenEnvVar ? { headers: { Authorization: `Bearer \${${bearerTokenEnvVar}}` } } : {}),
         }
       : {
-          command: 'node',
+          command: nodePath,
           args: stdioArgs,
         };
     return `${JSON.stringify({ mcpServers: { [name]: entry } }, null, 2)}\n`;
@@ -111,13 +113,14 @@ export function buildMcpHelpText(): string {
     '사용법:',
     '  terminal-world mcp [--server <url>] [--credentials <path>]',
     '  terminal-world mcp config [--format codex|codex-toml|claude-json] [--name <name>]',
-    '                            [--server <url>] [--credentials <path>]',
+    '                            [--server <url>] [--credentials <path>] [--node-path <path>]',
     '                            [--http] [--mcp-url <url>] [--bearer-token-env-var <ENV>]',
     '',
     '옵션:',
     `  --server <url>                 로컬 브릿지 주소 (기본 ${DEFAULT_BRIDGE_URL})`,
     '  --credentials <path>           자격 파일 경로 (기본 ~/.config/terminal-world/credentials.json)',
     '  --format <fmt>                 config 출력 포맷: codex | codex-toml | claude-json (기본 codex)',
+    '  --node-path <path>             stdio 설정에 사용할 Node.js 실행 파일 경로 (기본 node)',
     '  --http                         Streamable HTTP(--mcp-http) 기준 설정 출력',
     `  --mcp-url <url>                Streamable HTTP 엔드포인트 (기본 ${DEFAULT_MCP_HTTP_URL})`,
     '  --bearer-token-env-var <ENV>   HTTP Authorization Bearer 토큰 환경변수명',

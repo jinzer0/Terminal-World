@@ -157,7 +157,12 @@ export async function main(args = process.argv.slice(2)): Promise<void> {
       if (rawFormat !== 'codex' && rawFormat !== 'codex-toml' && rawFormat !== 'claude-json') {
         throw new Error(`알 수 없는 --format 값입니다: ${rawFormat} (codex | codex-toml | claude-json)`);
       }
+      const nodePath = getFlagValue(args, 'node-path');
+      if ((args.includes('--node-path') || nodePath !== undefined) && (!nodePath?.trim() || nodePath.startsWith('--'))) {
+        throw new Error('--node-path에 Node.js 실행 파일 경로를 지정하세요.');
+      }
       const snippet = formatMcpConfig({
+        nodePath,
         format: rawFormat as McpConfigFormat,
         name: getFlagValue(args, 'name'),
         serverUrl: getFlagValue(args, 'server'),

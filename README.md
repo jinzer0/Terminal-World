@@ -83,6 +83,9 @@ node dist/cli.js mcp --server http://127.0.0.1:4310
 # 5) Codex MCP 연결 설정 스니펫 생성 (Agent Skill: .agents/skills/terminal-world/SKILL.md)
 node dist/cli.js mcp config --format codex --server http://127.0.0.1:4310
 node dist/cli.js mcp config --format codex-toml --server http://127.0.0.1:4310
+
+# nvm 등으로 설치한 node를 GUI 호스트에서 찾지 못하면 stdio 설정에 절대 경로 지정
+node dist/cli.js mcp config --format codex-toml --node-path "$(node -p process.execPath)"
 ```
 
 ### 타입 체크 및 테스트
