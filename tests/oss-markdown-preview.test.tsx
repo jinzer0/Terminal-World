@@ -182,8 +182,12 @@ test('DiscoveryService: fetches & caches live README.md (Base64 + ETag 304) and 
 
 test('DiscoveryService: searches and fetches live PR details with diff stats and ETag 304', async () => {
   const clock = new FakeClock('2026-12-01T00:00:00.000Z');
+  let changed = false;
   const mock = await startMockServer((path, _q, headers) => {
     if (path === '/search/issues') {
+      if (changed && headers['if-none-match'] === '"prs-v1"') {
+        return { status: 304 };
+      }
       return {
         status: 200,
         headers: { etag: '"prs-v1"' },
@@ -208,12 +212,12 @@ test('DiscoveryService: searches and fetches live PR details with diff stats and
       };
     }
     if (path === '/repos/acme/demo-repo/pulls/77') {
-      if (headers['if-none-match'] === '"pr77-v1"') {
+      if (!changed && headers['if-none-match'] === '"pr77-v1"') {
         return { status: 304, headers: { etag: '"pr77-v1"' } };
       }
       return {
         status: 200,
-        headers: { etag: '"pr77-v1"' },
+        headers: changed ? undefined : { etag: '"pr77-v1"' },
         body: {
           number: 77,
           title: 'feat: markdown preview',
@@ -226,7 +230,7 @@ test('DiscoveryService: searches and fetches live PR details with diff stats and
           user: { login: 'dev-kim' },
           base: { ref: 'main' },
           head: { ref: 'feat/md-preview' },
-          additions: 120,
+          additions: changed ? 150 : 120,
           deletions: 15,
           changed_files: 4,
           updated_at: '2026-12-01T00:00:00.000Z',
@@ -257,11 +261,31 @@ test('DiscoveryService: searches and fetches live PR details with diff stats and
     assert.equal(detail.pullRequest.deletions, 15);
     assert.equal(detail.pullRequest.changedFiles, 4);
 
-    // Advance past 10-min detail TTL -> 304 Not Modified
-    clock.advanceMs(11 * 60 * 1000);
+    // A list refresh must not extend the ten-minute detail TTL.
+    clock.advanceMs(10 * 60 * 1000);
+    await service.searchPullRequests({ query: 'markdown', forceRefresh: true });
     const detail304 = await service.getPullRequestDetail('acme/demo-repo#77');
     assert.equal(detail304.stale, false);
     assert.equal(detail304.pullRequest.additions, 120);
+    assert.equal(mock.requests[3]?.headers['if-none-match'], '"pr77-v1"');
+    assert.equal(detail304.pullRequest.checkedAt, clock.now().toISOString());
+
+    // Only the detail 304 renews freshness, even after a list 304.
+    changed = true;
+    clock.advanceMs(9 * 60 * 1000);
+    await service.searchPullRequests({ query: 'markdown', forceRefresh: true });
+    assert.equal(mock.requests[4]?.headers['if-none-match'], '"prs-v1"');
+    const cached = await service.getPullRequestDetail('acme/demo-repo#77');
+    assert.equal(cached.pullRequest.checkedAt, detail304.pullRequest.checkedAt);
+    assert.equal(mock.requests.length, 5);
+
+    clock.advanceMs(60 * 1000);
+    const updated = await service.getPullRequestDetail('acme/demo-repo#77');
+    assert.equal(mock.requests[5]?.headers['if-none-match'], '"pr77-v1"');
+    assert.equal(updated.pullRequest.additions, 150);
+    assert.equal(updated.pullRequest.etag, null);
+    await service.getPullRequestDetail('acme/demo-repo#77');
+    assert.equal(mock.requests.length, 6);
   } finally {
     db.close();
     await mock.close();

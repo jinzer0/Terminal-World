@@ -327,6 +327,7 @@ interface PullRequestRow {
   recent_activity_at: string | null;
   etag: string | null;
   checked_at: string;
+  detail_checked_at: string | null;
   data_origin: DataOrigin;
 }
 
@@ -1463,15 +1464,16 @@ export class DiscoveryService {
   ): Promise<PullRequestDetailResult> {
     const parsed = parsePullRequestId(prId);
     const canonicalId = `${parsed.repoFullName}#${parsed.prNumber}`;
-    const existing = this.getStoredPullRequestView(canonicalId);
+    const stored = this.getStoredPullRequest(canonicalId);
+    const existing = stored?.pullRequest;
     const nowMs = this.clock.now().getTime();
 
     if (
       !options.forceRefresh &&
       existing &&
       existing.dataOrigin === 'live_github' &&
-      existing.baseRef !== null &&
-      nowMs - Date.parse(existing.checkedAt) < this.detailCacheTtlMs
+      stored?.detailCheckedAt &&
+      nowMs - Date.parse(stored.detailCheckedAt) < this.detailCacheTtlMs
     ) {
       return {
         pullRequest: existing,
@@ -1495,8 +1497,12 @@ export class DiscoveryService {
 
           if (res.status === 'not_modified') {
             if (existing) {
-              this.touchPrsCheckedAt([canonicalId], res.checkedAt, res.etag);
-              const updated = this.getStoredPullRequestView(canonicalId) ?? existing;
+              this.db.db.prepare(`
+                UPDATE external_pull_requests
+                SET checked_at = ?, detail_checked_at = ?, etag = ?
+                WHERE id = ?
+              `).run(res.checkedAt, res.checkedAt, res.etag, canonicalId);
+              const updated = this.getStoredPullRequest(canonicalId)?.pullRequest ?? existing;
               return {
                 pullRequest: updated,
                 stale: false,
@@ -1514,12 +1520,14 @@ export class DiscoveryService {
                 .prepare(`
                   UPDATE external_pull_requests
                   SET source_state = 'deleted_or_inaccessible',
+                      detail_checked_at = NULL,
+                      etag = NULL,
                       checked_at = ?,
                       data_origin = 'live_github'
                   WHERE id = ?
                 `)
                 .run(res.checkedAt, canonicalId);
-              const updated = this.getStoredPullRequestView(canonicalId)!;
+              const updated = this.getStoredPullRequest(canonicalId)!.pullRequest;
               return {
                 pullRequest: updated,
                 stale: false,
@@ -1535,8 +1543,8 @@ export class DiscoveryService {
             );
           }
 
-          this.upsertLivePullRequests([res.pullRequest], res.checkedAt, res.etag);
-          const updated = this.getStoredPullRequestView(canonicalId)!;
+          this.upsertLivePullRequests([res.pullRequest], res.checkedAt, { etag: res.etag });
+          const updated = this.getStoredPullRequest(canonicalId)!.pullRequest;
           return {
             pullRequest: updated,
             stale: false,
@@ -1928,7 +1936,7 @@ export class DiscoveryService {
   private upsertLivePullRequests(
     prs: readonly GitHubPullRequestItem[],
     checkedAt: string,
-    detailEtag: string | null = null,
+    detail?: { etag: string | null },
   ): void {
     this.db.transaction(() => {
       const insertMissingRepo = this.db.db.prepare(`
@@ -1944,8 +1952,8 @@ export class DiscoveryService {
           id, repo_full_name, pr_number, title, body_markdown, body_excerpt,
           labels_json, source_url, source_state, is_draft, author_login,
           base_ref, head_ref, additions, deletions, changed_files,
-          recent_activity_at, etag, checked_at, data_origin
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'live_github')
+          recent_activity_at, etag, checked_at, detail_checked_at, data_origin
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'live_github')
         ON CONFLICT(id) DO UPDATE SET
           title = excluded.title,
           body_markdown = CASE WHEN excluded.body_markdown != '' THEN excluded.body_markdown ELSE external_pull_requests.body_markdown END,
@@ -1961,7 +1969,8 @@ export class DiscoveryService {
           deletions = COALESCE(excluded.deletions, external_pull_requests.deletions),
           changed_files = COALESCE(excluded.changed_files, external_pull_requests.changed_files),
           recent_activity_at = COALESCE(excluded.recent_activity_at, external_pull_requests.recent_activity_at),
-          etag = COALESCE(excluded.etag, external_pull_requests.etag),
+          etag = CASE WHEN excluded.detail_checked_at IS NULL THEN external_pull_requests.etag ELSE excluded.etag END,
+          detail_checked_at = COALESCE(excluded.detail_checked_at, external_pull_requests.detail_checked_at),
           checked_at = excluded.checked_at,
           data_origin = 'live_github'
       `);
@@ -1990,8 +1999,9 @@ export class DiscoveryService {
           pr.deletions,
           pr.changedFiles,
           pr.recentActivityAt,
-          detailEtag,
+          detail?.etag ?? null,
           checkedAt,
+          detail ? checkedAt : null,
         );
       }
     });
@@ -2007,16 +2017,16 @@ export class DiscoveryService {
       .run(checkedAt, etag, repoFullName);
   }
 
-  private touchPrsCheckedAt(prIds: readonly string[], checkedAt: string, etag: string | null = null): void {
+  private touchPrsCheckedAt(prIds: readonly string[], checkedAt: string): void {
     if (prIds.length === 0) return;
     const stmt = this.db.db.prepare(`
       UPDATE external_pull_requests
-      SET checked_at = ?, etag = COALESCE(?, etag)
+      SET checked_at = ?
       WHERE id = ?
     `);
     this.db.transaction(() => {
       for (const id of prIds) {
-        stmt.run(checkedAt, etag, id);
+        stmt.run(checkedAt, id);
       }
     });
   }
@@ -2142,7 +2152,7 @@ export class DiscoveryService {
     };
   }
 
-  private getStoredPullRequestView(prId: string): ExternalPullRequestView | null {
+  private getStoredPullRequest(prId: string) {
     const row = this.db.db
       .prepare(`SELECT * FROM external_pull_requests WHERE id = ?`)
       .get(prId) as PullRequestRow | undefined;
@@ -2150,7 +2160,7 @@ export class DiscoveryService {
     const repoRow = this.db.db
       .prepare(`SELECT * FROM opensource_repos WHERE full_name = ?`)
       .get(row.repo_full_name) as RepoRow | undefined;
-    return {
+    const pullRequest: ExternalPullRequestView = {
       id: row.id,
       repoFullName: row.repo_full_name,
       prNumber: row.pr_number,
@@ -2169,11 +2179,12 @@ export class DiscoveryService {
       changedFiles: row.changed_files,
       recentActivityAt: row.recent_activity_at,
       etag: row.etag,
-      checkedAt: row.checked_at,
+      checkedAt: row.detail_checked_at ?? row.checked_at,
       dataOrigin: row.data_origin,
       untrustedContent: true,
       repo: repoRow ? this.buildRepoView(repoRow) : null,
     };
+    return { pullRequest, detailCheckedAt: row.detail_checked_at };
   }
 
   private queryStoredPullRequests(
