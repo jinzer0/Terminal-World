@@ -415,7 +415,7 @@ export function CafeScreen({
   );
 
   const railTab = useScreenNavigation(
-    searching || Boolean(confirmAction) ||
+    (mode === 'posts' && searching) || Boolean(confirmAction) ||
     mode === 'createPost' || mode === 'editPost' || mode === 'createComment',
   );
 

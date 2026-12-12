@@ -398,7 +398,7 @@ export function RecruitmentScreen({
     setFieldIndex(0);
   }, []);
 
-  useScreenNavigation(confirmCloseOpen || searching || view === 'create');
+  useScreenNavigation(confirmCloseOpen || (view === 'search' && searching) || view === 'create');
 
   useInput(
     (input, key) => {
