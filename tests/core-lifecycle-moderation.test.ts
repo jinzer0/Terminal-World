@@ -21,6 +21,7 @@ import { RealtimeHub } from '../src/core/realtime-hub.js';
 import { RecruitmentService } from '../src/core/recruitment-service.js';
 import { RetentionService } from '../src/core/retention-service.js';
 import { WorldDatabase } from '../src/store/sqlite/database.js';
+import { ScreenInputContext } from '../src/tui/design/ScreenNavigation.js';
 import { AccountSecurityScreen } from '../src/tui/screens/AccountSecurityScreen.js';
 import { AdminPanelScreen } from '../src/tui/screens/AdminPanelScreen.js';
 
@@ -776,6 +777,139 @@ test('AccountSecurityScreen and AdminPanelScreen render cleanly and support Esca
     assert.match(adminText, /관리자 패널/);
     assert.match(adminText, /화면 테스트 신고/);
   } finally {
+    env.worldDb.close();
+  }
+});
+
+test('Admin previews check current privileges and only return live content', () => {
+  const env = createTestEnv();
+  try {
+    const author = env.auth.signup({ loginId: 'preview_user', nickname: '글쓴이', password: 'Password!23' }).member;
+    const owner = env.auth.signup({ loginId: 'preview_admin', nickname: '운영자', password: 'Password!23' });
+    const admin = env.auth.setMemberRole(owner.member.id, 'admin');
+    const post = env.board.createPost(author.id, { boardId: 'free', title: '제목', body: '본문' });
+    const comment = env.board.createComment(author.id, { postId: post.id, body: '댓글 원문' });
+    const entry = env.guestbook.createEntry(author.id, owner.personalSpace.id, '방명록 원문');
+    const message = env.chat.sendMessage({ memberId: author.id, body: '대화' });
+    const preview = env.moderation.getAdminTargetSnippet.bind(env.moderation, admin.id);
+    assert.equal(preview('post', post.id), '[제목] 본문');
+    assert.equal(preview('comment', comment.id), '댓글 원문');
+    assert.equal(preview('guestbook', entry.id), '방명록 원문');
+    assert.equal(preview('chat', message.id), '@글쓴이: 대화');
+    assert.equal(preview('guestbook', comment.id), null);
+    env.moderation.adminDeleteContent({ adminMemberId: admin.id, targetKind: 'post', targetId: post.id, reason: '삭제' });
+    assert.equal(preview('comment', comment.id), null);
+    env.clock.advanceDays(15);
+    assert.equal(preview('chat', message.id), null);
+    env.auth.setMemberRole(admin.id, 'member');
+    assert.throws(() => preview('guestbook', entry.id), { code: 'FORBIDDEN' });
+  } finally {
+    env.worldDb.close();
+  }
+});
+
+async function mountAccountPanel(element: ReturnType<typeof createElement>) {
+  const stdin = Object.assign(new PassThrough(), {
+    isTTY: true, setRawMode() { return this; }, ref() {}, unref() {},
+  });
+  const stdout = Object.assign(new PassThrough(), { isTTY: true, columns: 100, rows: 28 });
+  let output = '';
+  stdout.on('data', chunk => { output += String(chunk); });
+  const app = render(element, {
+    stdin: stdin as unknown as NodeJS.ReadStream,
+    stdout: stdout as unknown as NodeJS.WriteStream,
+    patchConsole: false, interactive: true, debug: true,
+  });
+  await app.waitUntilRenderFlush();
+  return {
+    async press(key: string) {
+      output = '';
+      stdin.write(key);
+      await new Promise(resolve => setTimeout(resolve, key === '\x1b' ? 150 : 40));
+      await app.waitUntilRenderFlush();
+      return output.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '');
+    },
+    async close() {
+      app.unmount();
+      await app.waitUntilExit();
+      stdin.destroy();
+      stdout.destroy();
+    },
+  };
+}
+
+test('Integrations show a full credential list and clear approval fields on cancel and success', async () => {
+  const env = createTestEnv();
+  const approvals: string[][] = [];
+  const captured = { current: false };
+  const account = createElement(AccountSecurityScreen, {
+    lifecycleService: env.lifecycle, memberId: 'member', nickname: '회원', onBack() {},
+    grants: Array.from({ length: 30 }, (_, i) => ({
+      id: String(i), channel: 'cli' as const, label: `grant-${i}`, scopes: ['read'],
+      expiresAt: '2026-12-30T00:00:00Z', createdAt: '2026-12-01T00:00:00Z', revokedAt: null,
+    })),
+    onRevokeGrant() {},
+    onApproveCode(code, password) { approvals.push([code, password]); },
+  });
+  const panel = await mountAccountPanel(createElement(ScreenInputContext.Provider, { value: captured }, account));
+  try {
+    const list = await panel.press('3');
+    assert.equal(captured.current, false);
+    assert.match(list, /grant-21/);
+    assert.match(list, /새 연동 승인/);
+    assert.doesNotMatch(list, /비밀번호 재확인/);
+    assert.match(await panel.press('a'), /6자리 승인 코드/);
+    assert.equal(captured.current, true);
+    await panel.press('123456');
+    await panel.press('\r');
+    await panel.press('discard');
+    assert.match(await panel.press('\x1b'), /내 연동 자격 목록/);
+    await panel.press('a');
+    await panel.press('abc123');
+    await panel.press('\r');
+    await panel.press('secret');
+    assert.match(await panel.press('\r'), /내 연동 자격 목록/);
+    assert.deepEqual(approvals, [['ABC123', 'secret']]);
+    assert.equal(captured.current, false);
+    assert.doesNotMatch(await panel.press('a'), /ABC123/);
+    await panel.press('def456');
+    await panel.press('\r');
+    await panel.press('second');
+    await panel.press('\r');
+    assert.deepEqual(approvals[1], ['DEF456', 'second']);
+    assert.match(await panel.press('x'), /연동 자격 회수 확인/);
+    assert.equal(captured.current, true);
+    await panel.press('\x1b');
+    await panel.press('\x1b');
+    assert.match(await panel.press('4'), /내 신고 처리 결과/);
+    assert.equal(captured.current, false);
+  } finally {
+    await panel.close();
+    env.worldDb.close();
+  }
+});
+
+test('Admin review shows a comment and can explicitly prefill direct deletion without submitting it', async () => {
+  const env = createTestEnv();
+  const user = env.auth.signup({ loginId: 'review_user', nickname: '작성자', password: 'Password!23' }).member;
+  const admin = env.auth.setMemberRole(user.id, 'admin');
+  const post = env.board.createPost(user.id, { boardId: 'free', title: '제목', body: '본문' });
+  const comment = env.board.createComment(user.id, { postId: post.id, body: '검토할 댓글' });
+  env.moderation.createReport({ reporterMemberId: user.id, targetKind: 'comment', targetId: comment.id, reason: '신고' });
+  const panel = await mountAccountPanel(createElement(AdminPanelScreen, {
+    moderationService: env.moderation, adminMemberId: admin.id, adminNickname: admin.nickname,
+    resolveTargetSnippet: env.moderation.getAdminTargetSnippet.bind(env.moderation, admin.id),
+    onBack() {},
+  }));
+  try {
+    assert.match(await panel.press('\r'), /검토할 댓글/);
+    await panel.press('\x1b');
+    assert.ok((await panel.press('d')).includes(comment.id));
+    await panel.press('reason');
+    assert.ok((await panel.press('\x13')).includes(`[comment] ${comment.id}`));
+    assert.deepEqual(env.moderation.listDeletionHistory(admin.id), []);
+  } finally {
+    await panel.close();
     env.worldDb.close();
   }
 });

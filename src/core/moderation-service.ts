@@ -251,6 +251,37 @@ export class ModerationService {
     });
   }
 
+  /** Resolve current content by ID without retaining a copy on the report. */
+  getAdminTargetSnippet(adminMemberId: string, kind: ReportTargetKind, targetId: string): string | null {
+    requireLiveAdmin(this.worldDb, adminMemberId);
+    const id = validateTargetId(targetId);
+    const db = this.worldDb.db;
+    switch (validateTargetKind(kind)) {
+      case 'post': {
+        const post = db.prepare('SELECT title, body FROM posts WHERE id = ? AND deleted_at IS NULL').get(id);
+        return post ? `[${post.title}] ${post.body}` : null;
+      }
+      case 'comment': {
+        const comment = db.prepare(`
+          SELECT c.body FROM comments c JOIN posts p ON p.id = c.post_id
+          WHERE c.id = ? AND c.deleted_at IS NULL AND p.deleted_at IS NULL
+        `).get(id);
+        return comment ? String(comment.body) : null;
+      }
+      case 'guestbook': {
+        const entry = db.prepare('SELECT body FROM guestbook_entries WHERE id = ? AND deleted_at IS NULL').get(id);
+        return entry ? String(entry.body) : null;
+      }
+      case 'chat': {
+        const message = db.prepare(`
+          SELECT c.body, m.nickname FROM chat_messages c LEFT JOIN members m ON m.id = c.author_member_id
+          WHERE c.id = ? AND c.deleted_at IS NULL AND c.expires_at > ?
+        `).get(id, this.clock.now().toISOString());
+        return message ? `@${message.nickname ?? '탈퇴한 사용자'}: ${message.body}` : null;
+      }
+    }
+  }
+
   /**
    * Lists non-expired reports submitted by `memberId`.
    */

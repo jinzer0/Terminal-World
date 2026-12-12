@@ -605,19 +605,12 @@ export function WorldApp({
     targetKind: ReportTargetKind,
     targetId: string,
   ): string | null => {
+    if (!moderationService || !viewer?.memberId) return null;
     try {
-      if (targetKind === 'post' && boardService) {
-        const post = boardService.getPost(targetId);
-        return `[${post.title}] ${post.body}`;
-      }
-      if (targetKind === 'chat' && chatService) {
-        const msg = chatService.listRecentMessages({ limit: 100 }).find(m => m.id === targetId);
-        return msg ? `@${msg.authorNickname}: ${msg.body}` : null;
-      }
+      return moderationService.getAdminTargetSnippet(viewer.memberId, targetKind, targetId);
     } catch {
       return null;
     }
-    return null;
   };
 
   const handleBackToWorld = () => {

@@ -263,6 +263,16 @@ export function AdminPanelScreen({
     setStatusMessage('');
   };
 
+  const selectedReport = reports[reportIdx] ?? null;
+  const prefillDirectDelete = () => {
+    if (!selectedReport) return;
+    selectTab('direct-delete');
+    setDeleteKindIdx(TARGET_KINDS.indexOf(selectedReport.targetKind));
+    setDeleteTargetId(selectedReport.targetId);
+    setDeleteReason('');
+    setDirectFocus('reason');
+  };
+
   const executeReview = () => {
     if (!reviewingReport) return;
     setConfirmState(null);
@@ -416,6 +426,10 @@ export function AdminPanelScreen({
       if (input === '3') { selectTab('direct-delete'); return; }
 
       if (tab === 'reports') {
+        if (input === 'd') {
+          prefillDirectDelete();
+          return;
+        }
         if (input === 'f') {
           setFilter(prev => (prev === 'received' ? 'all' : prev === 'all' ? 'reviewed' : 'received'));
           return;
@@ -454,7 +468,6 @@ export function AdminPanelScreen({
     { isActive: active && !confirmState },
   );
 
-  const selectedReport = reports[reportIdx] ?? null;
   const hasBanner = Boolean(errorMessage || statusMessage);
   const detailRows = selectedReport ? (selectedReport.resolutionReason ? 2 : 1) : 0;
   const reportListRows = Math.max(3, contentHeight - 5 - detailRows - (hasBanner ? 1 : 0));
@@ -490,6 +503,7 @@ export function AdminPanelScreen({
                   prev === 'received' ? 'all' : prev === 'all' ? 'reviewed' : 'received',
                 ),
             },
+            { key: 'd', label: '직접 삭제에 입력', onClick: prefillDirectDelete },
             { key: 'r', label: '새로고침', onClick: refreshReports },
             {
               key: 'Enter',

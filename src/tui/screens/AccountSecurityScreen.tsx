@@ -197,6 +197,7 @@ export function AccountSecurityScreen({
   usePauseMouseCapture(Boolean(issuedRecoveryCode));
 
   // Integrations state
+  const [approvalOpen, setApprovalOpen] = useState(false);
   const [approvalCode, setApprovalCode] = useState('');
   const [approvalPassword, setApprovalPassword] = useState('');
   const [grants, setGrants] = useState<IntegrationGrantView[]>(() => [...(externalGrants ?? [])]);
@@ -252,7 +253,9 @@ export function AccountSecurityScreen({
       case 'recovery':
         return ['tabs', 'recoveryPassword', 'submit'];
       case 'integrations':
-        return ['tabs', 'approvalCode', 'approvalPassword', 'approveSubmit', 'grantsList'];
+        return approvalOpen
+          ? ['approvalCode', 'approvalPassword', 'approveSubmit']
+          : ['tabs', 'grantsList'];
       case 'reports':
         return ['tabs', 'reportsList'];
       case 'withdraw':
@@ -264,7 +267,17 @@ export function AccountSecurityScreen({
   const activeField = fields[Math.min(focusIdx, fields.length - 1)] ?? 'tabs';
   const modalOpen = withdrawConfirmOpen || Boolean(revokeTargetGrant);
 
+  const showApproval = (open: boolean) => {
+    setApprovalOpen(open);
+    setApprovalCode('');
+    setApprovalPassword('');
+    setFocusIdx(open ? 0 : 1);
+    setErrorMessage('');
+    setStatusMessage('');
+  };
+
   const switchTab = (next: AccountTab) => {
+    if (approvalOpen) showApproval(false);
     setTab(next);
     setFocusIdx(1);
     setErrorMessage('');
@@ -321,8 +334,7 @@ export function AccountSecurityScreen({
     }
     try {
       const approved = onApproveCode(approvalCode, approvalPassword);
-      setApprovalCode('');
-      setApprovalPassword('');
+      showApproval(false);
       setStatusMessage(
         approved
           ? `연동을 승인했어요 (${approved.label} · 범위: ${approved.scopes.join(', ')}).`
@@ -383,7 +395,8 @@ export function AccountSecurityScreen({
     }
   };
 
-  const railTab = useScreenNavigation(modalOpen || activeField !== 'tabs');
+  const browsingList = activeField === 'grantsList' || activeField === 'reportsList';
+  const railTab = useScreenNavigation(modalOpen || (activeField !== 'tabs' && !browsingList));
 
   useInput(
     (input, key) => {
@@ -398,7 +411,9 @@ export function AccountSecurityScreen({
       }
 
       if (key.escape) {
-        if (focusIdx > 0) {
+        if (approvalOpen) {
+          showApproval(false);
+        } else if (focusIdx > 0) {
           setFocusIdx(0);
         } else {
           onBack();
@@ -409,6 +424,11 @@ export function AccountSecurityScreen({
       if (key.tab) {
         const delta = key.shift ? -1 : 1;
         setFocusIdx(prev => (prev + delta + fields.length) % fields.length);
+        return;
+      }
+
+      if (tab === 'integrations' && !approvalOpen && input === 'a') {
+        showApproval(true);
         return;
       }
 
@@ -483,7 +503,7 @@ export function AccountSecurityScreen({
   );
 
   const hasBanner = Boolean(errorMessage || statusMessage);
-  const grantListRows = Math.max(3, contentHeight - (isCompact ? 10 : 15) - (hasBanner ? 1 : 0));
+  const grantListRows = Math.max(3, contentHeight - 5 - (hasBanner ? 1 : 0));
   const grantWindow = computeScrollWindow(grants.length, grantIndex, grantListRows);
   const visibleGrants = grants.slice(grantWindow.start, grantWindow.end);
 
@@ -495,10 +515,13 @@ export function AccountSecurityScreen({
   const reportWindow = computeScrollWindow(reports.length, reportIndex, reportListRows);
   const visibleReports = reports.slice(reportWindow.start, reportWindow.end);
 
-  const footerHints: KeyHint[] = [
-    { key: railTab ? 'Enter' : 'Tab', label: '항목 이동' },
-    { key: '1-5/←→', label: '탭 전환' },
-  ];
+  const footerHints: KeyHint[] = [];
+  if (browsingList) footerHints.push({ key: '↑/↓', label: '선택' });
+  else footerHints.push({ key: railTab ? 'Enter' : 'Tab', label: '항목 이동' });
+  if (activeField === 'tabs') footerHints.push({ key: '1-5/←→', label: '탭 전환' });
+  if (tab === 'integrations' && !approvalOpen) {
+    footerHints.push({ key: 'a', label: '새 연동 승인', onClick: () => showApproval(true) });
+  }
   if (tab === 'integrations' && activeField === 'grantsList') {
     footerHints.push({
       key: 'x',
@@ -527,8 +550,8 @@ export function AccountSecurityScreen({
   }
   footerHints.push({
     key: 'Esc',
-    label: focusIdx > 0 ? '탭 바' : '월드 복귀',
-    onClick: focusIdx > 0 ? () => setFocusIdx(0) : onBack,
+    label: approvalOpen ? '자격 목록' : focusIdx > 0 ? '탭 바' : '월드 복귀',
+    onClick: approvalOpen ? () => showApproval(false) : focusIdx > 0 ? () => setFocusIdx(0) : onBack,
   });
 
   return (
@@ -742,7 +765,7 @@ export function AccountSecurityScreen({
             </Box>
           )}
 
-          {tab === 'integrations' && (
+          {tab === 'integrations' && approvalOpen && (
             <Box flexDirection="column" flexGrow={1} gap={isCompact ? 0 : 1} overflow="hidden">
               <SectionHeader
                 tokens={t}
@@ -764,7 +787,7 @@ export function AccountSecurityScreen({
                     compact={isCompact}
                     tokens={t}
                     onFocus={() => setFocusIdx(fields.indexOf('approvalCode'))}
-                    onSubmit={() => setFocusIdx(2)}
+                    onSubmit={() => setFocusIdx(fields.indexOf('approvalPassword'))}
                   />
                 </Box>
                 <Box flexDirection="column">
@@ -796,8 +819,14 @@ export function AccountSecurityScreen({
                   onClick={submitApproveCode}
                 />
               </Box>
+            </Box>
+          )}
 
-              <Divider tokens={t} width={innerWidth} />
+          {tab === 'integrations' && !approvalOpen && (
+            <Box flexDirection="column" flexGrow={1} overflow="hidden">
+              <Box>
+                <ActionButton tokens={t} shortcut="a" label="새 연동 승인" onClick={() => showApproval(true)} />
+              </Box>
               <SectionHeader
                 tokens={t}
                 title={`내 연동 자격 목록 (${grants.length}건)`}
@@ -811,7 +840,7 @@ export function AccountSecurityScreen({
                 <EmptyState
                   tokens={t}
                   title="활성 연동 자격이 없어요."
-                  hint="CLI 또는 MCP에서 발급한 6자리 코드를 위에서 승인할 수 있습니다."
+                  hint="CLI 또는 MCP에서 발급한 6자리 코드를 a 키로 승인할 수 있습니다."
                 />
               ) : (
                 <ClickableBox
