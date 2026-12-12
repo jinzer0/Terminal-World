@@ -940,7 +940,7 @@ export function WorldApp({
       }
 
       if (input === 'm' || input === 'M') {
-        setViewMode(prev => (prev === 'cards' ? 'list' : 'cards'));
+        railEntries.find(entry => entry.id === 'world')?.onActivate?.();
         return;
       }
 

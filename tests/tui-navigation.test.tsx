@@ -82,6 +82,10 @@ test('Subscreens share help and rail navigation while the chat composer keeps pr
     assert.match(await press('\x1b'), /ROOFTOP/);
     assert.match(await press('?'), /조작 도움말/);
     assert.deepEqual(moves, ['space:lobby', 'space:focus', 'space:rooftop']);
+    await press('\x1b');
+    await press('\t');
+    assert.match(await press('M'), /Enter 입장/);
+    assert.equal(moves.at(-1), 'space:lobby');
   } finally {
     app.unmount();
     await app.waitUntilExit();
